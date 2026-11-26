@@ -13,23 +13,30 @@ counts only where the rule of context of its class holds (:mod:`lexident.context
   registered spelling.
 - The words of an entry may be separated by up to six characters of blanks and punctuation,
   not by an empty line.
-- Of two entries of one class whose forms are the same words in another spelling, the first
-  decides which spelling is looked for.
+- Every listed spelling is looked for.  Two entries are one form, with both entries behind
+  it, only when they match the very same texts: the same class, the same words once case is
+  folded and umlauts are written out, the same closing full stop or bracket, and the same
+  capitals at the start of their words or, where nothing but the registered spelling
+  counts, the same spelling of every word.
 - Where entries of several classes match the same words, the class of the entry that lists
   the word as it stands comes before that of an entry found by its stem, and among those the
-  entry taken in first.
+  entry that comes first by package, code and term, a town that has a hospital after every
+  listed entry.
 
-The result is deterministic: the same text and the same entries in the same order give the
-same hits.  These are the rules of PseudonyMed's identifier step, from which this module
-comes.  A mention says more than a hit there did: the concepts behind it, all that list its
-words (a better kind of match shutting out a worse one), and how the text spells them.
+The result is deterministic and does not depend on the order in which the entries are taken
+in: the same text and the same entries give the same hits.  These are the rules of
+PseudonyMed's identifier step, from which this module comes, but for three things: every
+spelling is looked for (there the first of two decides), the choice between classes is
+fixed (there it changes from run to run), and a registry number is given once.  A mention
+says more than a hit there did: the concepts behind it, all that list its words (a better
+kind of match shutting out a worse one), and how the text spells them.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from lexcor.recognise import Assignment, Kind, Mention
 from lexcor.store import Entry, Store
@@ -51,6 +58,7 @@ _RANK = {Kind.AS_WRITTEN: 0, Kind.VARIANT: 1, Kind.INFLECTED: 2}
 # what a registry number found by its pattern is assigned: no concept of a package
 REGISTRY_NUMBER = Assignment("", "", "registry-number", "", ID, Kind.AS_WRITTEN, "")
 Token = re.Match[str]
+Rank = tuple[bool, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -58,21 +66,21 @@ class _Listed:
     """An entry behind a form: the words of the form as this entry spells them."""
 
     original: tuple[str, ...]
-    exact: bool
     entry: Entry
 
 
 @dataclass
 class _Pattern:
     """One indexed form: its words as typed and normalised, and the entries that list it.
-    The first entry decides the spelling that is looked for."""
+    All of them match the same texts; they may differ in how they write an umlaut."""
 
     normal: tuple[str, ...]
     original: tuple[str, ...]
     cls: str
     exact: bool  # the registered spelling only
     closing: str  # the full stop or bracket the form ends with ("Dr. med.", "Halle (Saale)")
-    listed: list[_Listed] = field(default_factory=list)
+    first: Rank  # the entry behind it that comes first: it decides between classes
+    listed: list[_Listed]
 
 
 @dataclass(frozen=True)
@@ -107,19 +115,21 @@ def _matches(original: str, normal: str, token: str, exact: bool) -> bool:
         word.endswith(s) and word[:-len(s)] == normal for s in SUFFIXES)
 
 
-def _kind(listed: _Listed, normal: tuple[str, ...], words: Sequence[str]) -> Kind | None:
-    """How these words spell the form of an entry; None when the entry alone would not have
-    matched them."""
+def _rank(entry: Entry) -> Rank:
+    """Where an entry stands among all entries, whatever the order they are taken in: by
+    package, code and term, a town that has a hospital after every listed entry."""
+    return entry.cls == HOSPITAL_TOWN, entry.system, entry.code, entry.term
+
+
+def _kind(original: tuple[str, ...], normal: tuple[str, ...], words: Sequence[str]) -> Kind:
+    """How the words of a text that match a form spell it as one entry writes it."""
     kind = Kind.AS_WRITTEN
-    for original, form, word in zip(listed.original, normal, words, strict=True):
-        if not _matches(original, form, word, listed.exact):
-            return None
-        if word.casefold() == original.casefold():
+    for written, form, word in zip(original, normal, words, strict=True):
+        if word.casefold() == written.casefold():
             continue
         if norm(word) != form:
-            kind = Kind.INFLECTED
-        elif kind is Kind.AS_WRITTEN:
-            kind = Kind.VARIANT
+            return Kind.INFLECTED
+        kind = Kind.VARIANT
     return kind
 
 
@@ -131,73 +141,82 @@ class Recogniser:
     def __init__(self, registry_numbers: bool = True) -> None:
         self.registry_numbers = registry_numbers  # NCT, DRKS and the like as hits of type ID
         self.index: dict[str, list[_Pattern]] = {}
-        self.per_class: dict[str, int] = {}
-        self._known: dict[tuple[tuple[str, ...], str], _Pattern] = {}
+        self.per_class: dict[str, int] = {}  # entries with a form in the index, per class
+        self._known: dict[tuple[object, ...], _Pattern] = {}
 
     @property
     def count(self) -> int:
-        """How many entries the matcher took in, over all classes."""
+        """How many entries have a form in the index, over all classes."""
         return sum(self.per_class.values())
 
     def add(self, term: str, cls: str, exact: bool | None = None,
             entry: Entry | None = None) -> int:
         """Take one entry in (a hospital with its short forms, a town that has a hospital
-        with the names of its hospital); returns how many new forms it brought.  ``exact``
-        asks for the registered spelling and nothing else (when None: titles and studies
-        only).  ``entry`` is the concept a hit is assigned to; without it a hit says its
-        class and the term."""
+        with the names of its hospital); returns how many forms it brought that were not
+        there.  ``exact`` asks for the registered spelling and nothing else (when None:
+        titles and studies only).  ``entry`` is the concept a hit is assigned to; without it
+        a hit says its class and the term."""
         term = " ".join(term.split())
         if cls == HOSPITAL_TOWN:
             return self.add_place(term, entry)
         if entry is None:
             entry = Entry(term, "", "", "", "", cls, "", "abbreviation" if exact else "synonym")
-        new = sum(self._form(form, cls, exact, entry)
-                  for form in sorted(forms_for(term, cls, exact)))
-        if new:
+        taken = [new for new in (self._form(form, cls, exact, entry)
+                                 for form in sorted(forms_for(term, cls, exact)))
+                 if new is not None]
+        if taken:
             self.per_class[cls] = self.per_class.get(cls, 0) + 1
-        return new
+        return sum(taken)
 
     def add_place(self, town: str, entry: Entry | None = None) -> int:
         """Take in the short names of a hospital for a town that has one: "Klinikum <town>",
         "Krankenhaus <town>" and the like, also without an addition in brackets ("Halle
-        (Saale)"); returns how many new forms.  The town itself is never tagged."""
+        (Saale)"); returns how many forms that were not there.  The town itself is never
+        tagged."""
         if entry is None:
             entry = Entry(" ".join(town.split()), "", "", "", "", HOSPITAL_TOWN, "", "synonym")
-        return sum(self._form(form, LOCATION_HOSPITAL, None, entry) for form in town_forms(town))
+        return sum(self._form(form, LOCATION_HOSPITAL, None, entry) or 0
+                   for form in town_forms(town))
 
-    def _form(self, form: str, cls: str, exact: bool | None, entry: Entry) -> int:
-        """Index one form (1) unless it is empty or too long, or its words are known in this
-        class already (0): then the entry is noted behind the form that is there."""
+    def _form(self, form: str, cls: str, exact: bool | None, entry: Entry) -> int | None:
+        """Index one form (1), or note the entry behind the form that is there already and
+        matches the very same texts (0); None for a form that is empty or too long."""
         original = tuple(TOKEN.findall(form))
         if not original or len(original) > MAX_WORDS:
-            return 0
+            return None
         normal = tuple(norm(t) for t in original)
         if exact is None:
             exact = cls in REGISTERED_SPELLING
-        listed = _Listed(original, exact, entry)
-        known = self._known.get((normal, cls))
+        closing = form[-1] if form[-1] in ".)" else ""
+        # what a text must show beyond the words: their spelling, or only their capitals
+        spelling = original if exact else tuple(word[:1].isupper() for word in original)
+        key = (normal, cls, exact, spelling, closing)
+        known = self._known.get(key)
         if known is not None:
-            known.listed.append(listed)
+            known.listed.append(_Listed(original, entry))
+            known.first = min(known.first, _rank(entry))
             return 0
-        pattern = _Pattern(normal, original, cls, exact, form[-1] if form[-1] in ".)" else "",
-                           [listed])
-        self._known[(normal, cls)] = pattern
+        pattern = _Pattern(normal, original, cls, exact, closing, _rank(entry),
+                           [_Listed(original, entry)])
+        self._known[key] = pattern
         self.index.setdefault(normal[0], []).append(pattern)
         return 1
 
     # -- matching ----------------------------------------------------------------------------------
-    def _starting_at(self, text: str, tokens: list[Token], i: int) -> list[tuple[int, _Pattern]]:
-        """Every form that matches from token ``i`` on, with the place where it ends: the
-        forms listed under the token as it stands first, then those under its stems."""
+    def _starting_at(self, text: str, tokens: list[Token], i: int,
+                     ) -> list[tuple[int, int, _Pattern]]:
+        """Every form that matches from token ``i`` on, with the place where it ends and
+        the rank of its key: the forms listed under the token as it stands come first, then
+        those under its stems."""
         word = norm(tokens[i].group())
         keys = [word, *(word[:-len(s)] for s in SUFFIXES
                         if word.endswith(s) and len(word) > len(s) + 3)]
-        found: list[tuple[int, _Pattern]] = []
-        for key in keys:
+        found: list[tuple[int, int, _Pattern]] = []
+        for rank, key in enumerate(keys):
             for pattern in self.index.get(key, ()):
                 end = self._end_of(text, tokens, i, pattern)
                 if end is not None:
-                    found.append((end, pattern))
+                    found.append((end, rank, pattern))
         return found
 
     def _end_of(self, text: str, tokens: list[Token], i: int, pattern: _Pattern) -> int | None:
@@ -222,11 +241,12 @@ class Recogniser:
         """The longest entry at token ``i`` of the wanted kind (titles, or the rest) that
         passes the rule of context of its class; None when none does."""
         start = tokens[i].start()
-        found = sorted(self._starting_at(text, tokens, i), key=lambda hit: -hit[0])
-        for end, pattern in found:
+        found = sorted(self._starting_at(text, tokens, i),
+                       key=lambda hit: (-hit[0], hit[1], hit[2].first, hit[2].cls))
+        for end, _rank_of_key, pattern in found:
             if (pattern.cls == NAME_TITLE) == title \
                     and in_context(pattern.cls, text, start, end, boundary):
-                same = [p for e, p in found if e == end and p.cls == pattern.cls]
+                same = [p for e, _r, p in found if e == end and p.cls == pattern.cls]
                 return Candidate(start, end, pattern.cls, _assignments(same, tokens, i))
         return None
 
@@ -271,23 +291,23 @@ class Recogniser:
 
 def _assignments(patterns: Sequence[_Pattern], tokens: list[Token], i: int,
                  ) -> tuple[Assignment, ...]:
-    """The concepts behind the forms that matched one place, each with the kind of its
-    match.  A listed hospital shuts out the town it stands in, a better kind a worse one."""
+    """The concepts behind the forms that matched one place, each once and with the kind of
+    its match, by package and code.  A listed hospital shuts out the town it stands in, a
+    better kind a worse one; of two terms of one concept the first by its letters is named."""
     found: list[tuple[Kind, Entry, str]] = []
     for pattern in patterns:
         words = [token.group() for token in tokens[i:i + len(pattern.normal)]]
-        for listed in pattern.listed:
-            kind = _kind(listed, pattern.normal, words)
-            if kind is not None:
-                found.append((kind, listed.entry, pattern.cls))
+        found += [(Kind.AS_WRITTEN if pattern.exact
+                   else _kind(listed.original, pattern.normal, words), listed.entry, pattern.cls)
+                  for listed in pattern.listed]
     found = [hit for hit in found if hit[1].cls != HOSPITAL_TOWN] or found
     best = min(_RANK[kind] for kind, _entry, _cls in found)
     chosen: dict[tuple[str, str], Assignment] = {}
-    for kind, entry, cls in found:
-        if _RANK[kind] == best:
-            chosen.setdefault((entry.system, entry.code), Assignment(
-                entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term))
-    return tuple(chosen[key] for key in sorted(chosen))
+    for kind, entry, cls in sorted((hit for hit in found if _RANK[hit[0]] == best),
+                                   key=lambda hit: _rank(hit[1])):
+        chosen.setdefault((entry.system, entry.code), Assignment(
+            entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term))
+    return tuple(chosen.values())
 
 
 # -- titles ----------------------------------------------------------------------------------------
@@ -340,20 +360,12 @@ def titles(text: str, candidates: Sequence[Candidate], persons: Iterable[Span],
 # -- from packages ---------------------------------------------------------------------------------
 def recogniser_of(entries: Iterable[Entry], registry_numbers: bool = True) -> Recogniser:
     """The recogniser over some entries, wherever they come from (a store, or
-    :func:`lexcor.entries_of` for packages without one).  The class of an entry is its
-    type; an entry a package calls an abbreviation is matched only as written.  The towns
-    that have a hospital come last, in their order, so that a listed hospital keeps its
-    name."""
+    :func:`lexcor.entries_of` for packages without one) and in whatever order.  The class of
+    an entry is its type, a town that has a hospital gives the names of its hospital, and an
+    entry a package calls an abbreviation is matched only as written."""
     found = Recogniser(registry_numbers)
-    towns: list[Entry] = []
     for entry in entries:
-        if entry.cls == HOSPITAL_TOWN:
-            towns.append(entry)
-        else:
-            found.add(entry.term, entry.cls, True if entry.kind == "abbreviation" else None,
-                      entry)
-    for entry in sorted(towns, key=lambda e: (e.term, e.system, e.code)):
-        found.add_place(entry.term, entry)
+        found.add(entry.term, entry.cls, True if entry.kind == "abbreviation" else None, entry)
     return found
 
 

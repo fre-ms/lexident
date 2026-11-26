@@ -19,20 +19,23 @@ nothing is printed but by the command line.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import lexcor
-from lexcor import Assignment, Kind, Mention, Store
+from lexcor import Annotation, Assignment, Kind, Mention, Store
+from lexcor.annotation import packages_of
 
 from lexident.context import registry_numbers
 from lexident.recognise import Candidate, Recogniser, recogniser, recogniser_of, tag, titles
 from lexident.types import HOSPITAL_TOWN, TYPES
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
-    "HOSPITAL_TOWN", "TYPES", "Assignment", "Candidate", "Kind", "Mention", "Recogniser",
-    "open_store", "recogniser", "recogniser_of", "registry_numbers", "tag", "titles",
+    "HOSPITAL_TOWN", "TYPES", "Annotation", "Assignment", "Candidate", "Kind", "Mention",
+    "Recogniser", "annotate", "open_store", "recogniser", "recogniser_of", "registry_numbers",
+    "tag", "titles",
 ]
 
 
@@ -40,3 +43,19 @@ def open_store(path: str | Path | None = None, readonly: bool = False) -> Store:
     """Open the store at ``path``, or lexident's store in the user's data folder.
     ``readonly`` opens a store that exists without writing anything."""
     return lexcor.open_store(path, library="lexident", readonly=readonly)
+
+
+def annotate(text: str, store: Store, packages: Iterable[str] | None = None,
+             classes: Iterable[str] | None = None, persons: Iterable[tuple[int, int]] = (),
+             annotation: Annotation | None = None) -> Annotation:
+    """Tag a text and give its annotation document: a new one, or the one handed in brought
+    up to date.  What a person confirmed, rejected or marked in it stays; only what lexident
+    proposed before and nobody has decided is replaced.  The document holds the words that
+    were found, and those are someone's data: ``annotation.positions()`` gives places and
+    types without any wording, for reports and logs."""
+    chosen = None if packages is None else sorted(packages)
+    found = tag(text, store, chosen, classes, persons)
+    name = f"lexident {__version__}"
+    settings = {"packages": chosen or [], "classes": sorted(classes or [])}
+    return (annotation or Annotation()).update(text, found, name, name,
+                                               packages_of(store, chosen), settings)

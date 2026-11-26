@@ -11,7 +11,7 @@ It stands on lexcor, the core it shares with lexterm, and adds its packages, its
 rules of context, its patterns and its types, which are those of the GeMTeX annotation guideline.
 
 The project is at its first stage (0.1). The [design](docs/design.md) says what is to be built and in which
-order. What is here is the recognition of PseudonyMed's step "Identifikatoren" as it is today, as a library:
+order. What is here is the recognition of PseudonyMed's step "Identifikatoren", as a library:
 
 - **lists with their rules of context**: a hospital (`LOCATION_HOSPITAL`) by its official name, by its main
   part, and as "Klinikum", "Krankenhaus" and the like with a town that has a hospital; a profession
@@ -19,10 +19,15 @@ order. What is here is the recognition of PseudonyMed's step "Identifikatoren" a
   never after a form of address; a study (`ID`) by its acronym in the registered spelling and with a word for
   study in the same line; a title (`NAME_TITLE`) only directly beside a person the caller found; every other
   class, a user's own included, wherever it stands;
+- **every listed spelling**: where two entries of a class have the same words in another spelling ("Dipl.-Med."
+  and "Dipl.-med."), each is looked for, and what is found does not depend on the order of the entries;
 - **registry numbers** of studies (NCT, DRKS, ISRCTN, EU CT, EudraCT behind its label), found by their form;
 - a result in the core's shape: mentions with assignments, the class of an assignment being the type;
-- a command line: `lexident packages list|import|export|remove`, `lexident tag FILE`, with `--json` and
-  `--language de|en`.
+- the annotation document of the core (`lexident.annotate`, `lexident tag FILE --annotation FILE`): what was
+  found and what a person decided, in one JSON file beside the text; `annotation.positions()` gives places and
+  types without any wording, for reports and logs;
+- a command line: `lexident packages list|import|export|remove`, `lexident tag FILE [--annotation FILE]`, with
+  `--json` and `--language de|en`.
 
 What is not here yet: dates, ages, contact details and numbers behind a label (0.2), the patient as a package
 (0.3), names nobody listed (0.4).
@@ -59,10 +64,12 @@ writes nothing), nothing loaded at import, and the same result for the same inpu
 
 It needs Python 3.12 or later and lexcor, nothing else. Tests: `pytest`; checks: `ruff check .` and `mypy`.
 
-The recogniser was written in PseudonyMed. Whether lexident finds exactly what PseudonyMed finds is measured
-by [`bench/pseudonymed_equivalence.py`](bench/pseudonymed_equivalence.py) with PseudonyMed's own lists and by
-[`bench/pseudonymed_differential.py`](bench/pseudonymed_differential.py) with invented ones; both name the two
-places where lexident differs on purpose. Where PseudonyMed stands today on
+The recogniser was written in PseudonyMed. lexident finds what PseudonyMed finds and, by a rule of its
+own, more: PseudonyMed looks for the first of two spellings, lexident for both. That lexident is PseudonyMed
+with three rules changed and nothing else is checked by
+[`bench/pseudonymed_equivalence.py`](bench/pseudonymed_equivalence.py) with PseudonyMed's own lists and by
+[`bench/pseudonymed_differential.py`](bench/pseudonymed_differential.py) with invented ones;
+[`bench/pseudonymed_rule.py`](bench/pseudonymed_rule.py) says the three rules. Where PseudonyMed stands today on
 letters annotated by people, the line no stage may fall below, says the
 [report](reports/Vergleichslinie%20PseudonyMed.md) (in German) with the script beside it in [bench/](bench/).
 

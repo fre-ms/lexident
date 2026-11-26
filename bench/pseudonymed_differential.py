@@ -1,34 +1,34 @@
 # SPDX-FileCopyrightText: 2026 fre.ms
 # SPDX-License-Identifier: MIT
 """lexident against PseudonyMed's identifier step on invented lists and invented texts: the
-second check of the port, beside ``pseudonymed_equivalence.py``.  No list of PseudonyMed is
-read.
+second check, beside ``pseudonymed_equivalence.py``.  No list of PseudonyMed is read.
 
     PYTHONPATH=LEXCOR:LEXIDENT PSEUDONYMED/.venv/bin/python pseudonymed_differential.py \
         [--rounds N] [--seed S] [--work FOLDER]
 
-Run with the Python of a PseudonyMed checkout.  What is compared:
+Run with the Python of a PseudonyMed checkout.  What is checked:
 
 1. The patterns and word lists of the rules: they must be the same, character for character.
 2. In every round a list is invented (up to sixty entries of one to four words in six
-   classes, with capitals, endings, brackets and full stops in odd places, and some towns),
-   both recognisers take it in by the same calls, and forty texts are made of the entries,
-   of cues, of registry numbers and of gaps of every kind.  Hits, titles and the chains of
-   titles beside persons (PseudonyMed's ``find_titles``, lexident's ``titles``) must be the
-   same.
+   classes, with capitals, endings, brackets and full stops in odd places, and some towns)
+   and forty texts are made of the entries, of cues, of registry numbers and of gaps of
+   every kind.  For the hits, the titles and the chains of titles beside persons
+   (PseudonyMed's ``find_titles``, lexident's ``titles``):
+
+   - lexident gives exactly what PseudonyMed gives with lexident's rules in place of its
+     own (``pseudonymed_rule.py`` says the three rules and holds that recogniser);
+   - lexident gives the same mentions, concepts included, when it takes the entries in
+     the opposite order;
+   - everything PseudonyMed gives by its own rule for spellings, lexident gives too; what
+     lexident gives beyond that is counted, and what it does not give must have made way
+     for a hit in another spelling.
+
+   Any other difference fails the run.
 3. The forms of twenty thousand invented entries in every class.
 
-Two differences are meant, and the comparison allows for exactly these:
-
-- Where a EudraCT label stands before a number of the newer EU CT form, PseudonyMed's
-  ``candidates`` give the number twice and its pipeline drops the second; lexident gives it
-  once.  PseudonyMed's hits are compared as its pipeline keeps them.
-- Where entries of two classes match the same words, one as written and one by its stem
-  ("Musters" listed in one class, "Muster" in another), PseudonyMed tries them in the order
-  of a set, which changes from run to run (``PYTHONHASHSEED``).  lexident tries the word as
-  it stands first.  The comparison is with PseudonyMed with this one thing fixed; how often
-  PseudonyMed as it is differs from that is counted and printed, for the invented texts
-  and for eight such pairs made on purpose.
+How often PseudonyMed as it is decides between two classes by the hash seed of the run
+(``PYTHONHASHSEED``) is counted and printed, for the invented texts and for eight pairs of
+an entry and its stem made on purpose.
 
 PseudonyMed's data folder is set to a temporary folder before anything of it is imported.
 """
@@ -39,6 +39,7 @@ import argparse
 import datetime as dt
 import os
 import random
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,7 @@ os.environ.update(PSEUDONYMED_DATENORDNER=scratch.name, PSEUDONYMED_LEXIKON="0",
 for variable in ("ANONYMED_LEXIKON", "ANONYMED_DATENORDNER"):
     os.environ.pop(variable, None)
 
+from lexcor import Entry  # noqa: E402
 from lexcor.words import SUFFIXES, TRANSLITERATION  # noqa: E402
 from pseudonymed.core.model import Hit, Kind, Patient  # noqa: E402
 from pseudonymed.detection import identifiers as pseudonymed  # noqa: E402
@@ -63,11 +65,11 @@ from pseudonymed.pseudonyms.assignment import PseudonymAssignment  # noqa: E402
 
 import lexident  # noqa: E402
 from lexident import context, forms, recognise  # noqa: E402
-from lexident.types import ID, LOCATION_HOSPITAL, NAME_TITLE, OTHER, PROFESSION  # noqa: E402
+from lexident.types import NAME_TITLE  # noqa: E402
 
-TYPE = {pseudonymed.CATEGORY_HOSPITAL: LOCATION_HOSPITAL,
-        pseudonymed.CATEGORY_PROFESSION: PROFESSION, pseudonymed.CATEGORY_STUDY: ID,
-        pseudonymed.CATEGORY_TITLE: NAME_TITLE, pseudonymed.CATEGORY_OTHER: OTHER}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pseudonymed_rule import TYPE, Fixed, Hits, WithEverySpelling, beside, given  # noqa: E402
+
 CLASSES = ("Klinik", "Klinik", "Beruf", "Beruf", "Studie", "Titel", "Titel", "Sonstiges", "Eigene")
 WORDS = ("Muster Tischler Koch Bauer Klinik Klinikum Nord Süd Zebra Luna Arzt Ärztin Musterstadt"
          " Aue Dr med Prof Dipl Ing MBA Halle Saale Heim Zentrum Sankt Georg Pilot Lehrer"
@@ -89,25 +91,7 @@ TEXTS_PER_LIST = 40
 PAIRS = (("Musters", "Muster"), ("Muster", "Musters"), ("Tischlern", "Tischler"),
          ("Heimen", "Heim"), ("Bauern", "Bauer"), ("Zentrums", "Zentrum"), ("Kure", "Kur"),
          ("Pilot", "Piloten"))
-Hits = list[tuple[int, int, str]]
 rng = random.Random(args.seed)
-
-
-class Fixed(pseudonymed.Recogniser):
-    """PseudonyMed's recogniser with one thing fixed: the forms listed under the token as it
-    stands are tried first, then those under its stems, and not in the order of a set."""
-
-    def _starting_at(self, text: str, tokens: list[Any], i: int) -> list[Any]:
-        word = pseudonymed._norm(tokens[i].group())
-        keys = [word, *(word[:-len(s)] for s in pseudonymed._SUFFIXES
-                        if word.endswith(s) and len(word) > len(s) + 3)]
-        found = []
-        for key in keys:
-            for pattern in self.index.get(key, ()):
-                end = self._end_of(text, tokens, i, pattern)
-                if end is not None:
-                    found.append((end, pattern))
-        return found
 
 
 def same_rules() -> int:
@@ -180,16 +164,6 @@ def document(listed: list[str]) -> str:
     return "".join(parts)
 
 
-def as_the_pipeline_keeps(hits: Hits) -> Hits:
-    """What PseudonyMed's ``find_identifiers`` keeps of its candidates: each only where no
-    hit kept before it lies."""
-    kept: Hits = []
-    for hit in hits:
-        if not any(hit[0] < end and hit[1] > start for start, end, _cls in kept):
-            kept.append(hit)
-    return kept
-
-
 def persons(text: str, titles: Hits) -> list[tuple[int, int]]:
     """Invented persons: some tokens anywhere, an empty span, and tokens right beside
     titles, where chains form."""
@@ -210,8 +184,16 @@ def persons(text: str, titles: Hits) -> list[tuple[int, int]]:
     return people
 
 
-def typed(candidates: list[Any]) -> Hits:
-    return [(c.start, c.end, TYPE.get(c.category, c.category)) for c in candidates]
+def chains(text: str, recogniser: Any, assignment: Any, people: list[tuple[int, int]],
+           hits: Hits) -> Hits:
+    """The chains of titles PseudonyMed's ``find_titles`` gives beside these persons, the
+    persons and the hits being what is there already."""
+    existing = [Hit(page=0, start=a, end=b, text=text[a:b], kind=Kind.NAME, rule="ner.person",
+                    pseudonym="Person ABCDEF") for a, b in people]
+    existing += [Hit(page=0, start=a, end=b, text=text[a:b], kind=Kind.IDENTIFIER,
+                     rule="identifikator.x", pseudonym="[X ABCDEF]") for a, b, _type in hits]
+    return [(hit.start, hit.end, NAME_TITLE)
+            for hit in pseudonymed.find_titles(text_page(text), recogniser, assignment, existing)]
 
 
 def decided_by_hash_seed() -> int:
@@ -231,57 +213,100 @@ def decided_by_hash_seed() -> int:
     return other
 
 
+def invented_list() -> tuple[Any, Any, Any, Any, Any, list[str]]:
+    """One invented list in five recognisers: PseudonyMed as it is, with the choice between
+    classes fixed, and with every spelling as well; lexident, and lexident with the entries
+    in the opposite order.  The entries are numbered as they come, so that lexident ranks
+    them as PseudonyMed's lists do."""
+    stock, fixed, ruled = pseudonymed.Recogniser(), Fixed(), WithEverySpelling()
+    ours, turned = lexident.Recogniser(), lexident.Recogniser()
+    listed: list[tuple[str, str, bool | None]] = []
+    for _ in range(rng.randint(5, 60)):
+        listed.append((entry(), rng.choice(CLASSES), rng.choice((None, None, None, True, False))))
+    towns = rng.sample(TOWNS, rng.randint(0, 4))
+    entries = [Entry(term, "urn:x-bench:invented", "", f"{number:03d}", term, TYPE.get(cls, cls),
+                     "", "abbreviation" if exact else "synonym")
+               for number, (term, cls, exact) in enumerate(listed)]
+    for (term, cls, exact), concept in zip(listed, entries, strict=True):
+        stock.add(term, cls, exact)
+        fixed.add(term, cls, exact)
+        assert ruled.add(term, cls, exact) == ours.add(term, concept.cls, exact, concept), term
+    for town in towns:
+        stock.add_place(town)
+        fixed.add_place(town)
+        assert ruled.add_place(town) == ours.add_place(town), town
+    for town in reversed(towns):
+        turned.add_place(town)
+    for (term, _cls, exact), concept in reversed(list(zip(listed, entries, strict=True))):
+        turned.add(term, concept.cls, exact, concept)
+    assert {key: len(found) for key, found in ruled.index.items()} \
+        == {key: len(found) for key, found in ours.index.items()} \
+        == {key: len(found) for key, found in turned.index.items()}
+    assert ours.per_class == turned.per_class
+    return stock, fixed, ruled, ours, turned, [term for term, _cls, _exact in listed]
+
+
 def main() -> int:
     print(f"rules: the same {same_rules()} patterns and the same word lists")
     patient = Patient(surname="Zyxwanek", first_name="Quirinus", sex="m",
                       birth_date=dt.date(1900, 1, 1))
     assignment = PseudonymAssignment(patient, "K7Q4MX", secret=bytes(range(32)))
-    count = dict(texts=0, hits=0, titles=0, chains=0, given_twice=0, by_hash_seed=0, differing=0)
+    count = dict.fromkeys(("texts", "hits", "titles", "chains", "ours", "beyond", "made_way",
+                           "unexplained", "not_the_rule", "by_order", "given_twice",
+                           "by_hash_seed", "forms", "forms_ours"), 0)
     for _ in range(args.rounds):
-        fixed, stock, ours = Fixed(), pseudonymed.Recogniser(), lexident.Recogniser()
-        listed = []
-        for _ in range(rng.randint(5, 60)):
-            term, cls = entry(), rng.choice(CLASSES)
-            exact = rng.choice((None, None, None, True, False))
-            listed.append(term)
-            stock.add(term, cls, exact)
-            assert fixed.add(term, cls, exact) == ours.add(term, TYPE.get(cls, cls), exact), term
-        for town in rng.sample(TOWNS, rng.randint(0, 4)):
-            stock.add_place(town)
-            assert fixed.add_place(town) == ours.add_place(town), town
-        assert {TYPE.get(c, c): n for c, n in fixed.per_class.items()} == ours.per_class
-        assert {key: len(found) for key, found in fixed.index.items()} \
-            == {key: len(found) for key, found in ours.index.items()}
+        stock, fixed, ruled, ours, turned, listed = invented_list()
+        count["forms"] += sum(len(found) for found in fixed.index.values())
+        count["forms_ours"] += sum(len(found) for found in ours.index.values())
         for _ in range(TEXTS_PER_LIST):
             text = document(listed)
-            given = typed(fixed.candidates(text))
-            hits, titles = as_the_pipeline_keeps(given), typed(fixed.candidates(text, title=True))
-            ours_hits = [(c.start, c.end, c.cls) for c in ours.candidates(text)]
-            ours_titles = ours.candidates(text, title=True)
-            people = persons(text, titles)
-            existing = [Hit(page=0, start=a, end=b, text=text[a:b], kind=Kind.NAME,
-                            rule="ner.person", pseudonym="Person ABCDEF") for a, b in people]
-            existing += [Hit(page=0, start=a, end=b, text=text[a:b], kind=Kind.IDENTIFIER,
-                             rule="identifikator.x", pseudonym="[X ABCDEF]") for a, b, _c in hits]
-            chains = [(hit.start, hit.end) for hit in pseudonymed.find_titles(
-                text_page(text), fixed, assignment, existing)]
-            ours_chains = [(m.start, m.end) for m in lexident.titles(
-                text, ours_titles, people, [(a, b) for a, b, _cls in ours_hits])]
-            tagged = [(m.start, m.end) for m in ours.tag(text, people)]
-            assert tagged == sorted([(a, b) for a, b, _cls in ours_hits] + ours_chains)
+            hits, titles = given(fixed, text)
+            hits_ours, titles_ours = given(ours, text)
+            people = persons(text, titles_ours)
+            taken = [(start, end) for start, end, _type in hits_ours]
+            chains_ours = [(m.start, m.end, NAME_TITLE) for m in lexident.titles(
+                text, ours.candidates(text, title=True), people, taken)]
+            mentions = ours.tag(text, people)
+            assert [(m.start, m.end) for m in mentions] == sorted(
+                taken + [(start, end) for start, end, _type in chains_ours])
+            chains_theirs = chains(text, fixed, assignment, people, hits)
+            more_hits, way_hits, lost_hits = beside(hits, hits_ours)
+            more_titles, way_titles, lost_titles = beside(titles, titles_ours)
+            more_chains, way_chains, lost_chains = beside(chains_theirs, chains_ours, more_hits)
+            unexplained = lost_hits + lost_titles + lost_chains
+            hits_ruled, titles_ruled = given(ruled, text)
+            not_the_rule = (hits_ruled, titles_ruled, chains(
+                text, ruled, assignment, people, hits_ruled)) != (hits_ours, titles_ours,
+                                                                  chains_ours)
+            by_order = turned.tag(text, people) != mentions or given(turned, text) != (
+                hits_ours, titles_ours)
             count["texts"] += 1
             count["hits"] += len(hits)
             count["titles"] += len(titles)
-            count["chains"] += len(chains)
-            count["given_twice"] += len(given) - len(hits)
-            count["by_hash_seed"] += (typed(stock.candidates(text)), typed(stock.candidates(
-                text, title=True))) != (given, titles)
-            if (hits, titles, chains) != (
-                    ours_hits, [(c.start, c.end, c.cls) for c in ours_titles], ours_chains):
-                count["differing"] += 1
-                print(f"DIFFERS: {text!r}\n  list: {listed}")
-    print(f"compared: {count['texts']} texts of {args.rounds} lists (seed {args.seed}), "
-          f"{count['hits']} hits, {count['titles']} titles, {count['chains']} chains of titles")
+            count["chains"] += len(chains_theirs)
+            count["ours"] += len(hits_ours) + len(titles_ours) + len(chains_ours)
+            count["beyond"] += len(more_hits) + len(more_titles) + len(more_chains)
+            count["made_way"] += len(way_hits) + len(way_titles) + len(way_chains)
+            count["unexplained"] += len(unexplained)
+            count["not_the_rule"] += not_the_rule
+            count["by_order"] += by_order
+            count["given_twice"] += len(fixed.candidates(text)) - len(hits)
+            count["by_hash_seed"] += given(stock, text) != (hits, titles)
+            if unexplained or not_the_rule or by_order:
+                print(f"FAILS (not given and unexplained: {unexplained}; not what PseudonyMed "
+                      f"with lexident's rules gives: {not_the_rule}; otherwise in the opposite "
+                      f"order: {by_order}): {text!r}\n  list: {listed}")
+    theirs = count["hits"] + count["titles"] + count["chains"]
+    print(f"compared: {count['texts']} texts of {args.rounds} lists (seed {args.seed}); forms "
+          f"indexed: PseudonyMed {count['forms']}, lexident {count['forms_ours']}")
+    print(f"PseudonyMed: {count['hits']} hits, {count['titles']} titles, {count['chains']} "
+          f"chains of titles ({theirs}); lexident: {count['ours']}")
+    print(f"beyond PseudonyMed: {count['beyond']}; of PseudonyMed's, made way for a hit in "
+          f"another spelling: {count['made_way']}; not given and unexplained: "
+          f"{count['unexplained']}")
+    print(f"texts where lexident is not PseudonyMed with lexident's rules: "
+          f"{count['not_the_rule']}")
+    print(f"texts where the order of the entries matters: {count['by_order']}")
     print(f"registry numbers PseudonyMed's candidates give twice: {count['given_twice']}")
     print(f"decided otherwise by PseudonyMed as it is, with the hash seed "
           f"{os.environ.get('PYTHONHASHSEED', 'of this run')}: {count['by_hash_seed']} texts, "
@@ -298,8 +323,7 @@ def main() -> int:
         assert pseudonymed._adjacent(between) == context.beside(between), repr(between)
         checked += 1
     print(f"forms: the same for {checked} invented entries in every class")
-    print(f"differing texts: {count['differing']}")
-    return 1 if count["differing"] else 0
+    return 1 if count["unexplained"] + count["not_the_rule"] + count["by_order"] else 0
 
 
 if __name__ == "__main__":

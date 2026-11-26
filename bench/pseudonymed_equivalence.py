@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 fre.ms
 # SPDX-License-Identifier: MIT
-"""Does lexident find what PseudonyMed's identifier step finds?  Stage 0.1 is a port, so the
-answer has to be: exactly the same, on every text.
+"""Does lexident find what PseudonyMed's identifier step finds?  It has to find all of it,
+and what it finds beyond that has to come from the one rule it has of its own: every listed
+spelling of an entry is looked for, where PseudonyMed looks for the first of two.
 
     PYTHONPATH=LEXCOR:LEXIDENT PSEUDONYMED/.venv/bin/python pseudonymed_equivalence.py \
-        [--entries [--every N]] [--work FOLDER] [--show] [FOLDER...]
+        [--entries [--every N [--first K]]] [--work FOLDER] [--show] [FOLDER...]
 
 Run with the Python of a PseudonyMed checkout, with the checkouts of lexcor and lexident on
 the path.  The texts are the ``.txt`` files of each folder and of what is below it, and the
@@ -14,33 +15,40 @@ adds texts made of the entries themselves: each entry in the spellings a text ma
 (capitals, endings, umlauts written out, words on two lines), in a sentence that carries
 the cue of every class, and as listed in sentences with one cue or none.  These texts
 exist in memory only.  With all entries of PseudonyMed's lexicon they are some 37 million
-characters and take both recognisers eleven minutes each, because the name of a hospital
-begins like thousands of others; ``--every N`` takes every N-th entry.
+characters and take a recogniser eleven minutes, because the name of a hospital begins like
+thousands of others; ``--every N`` takes every N-th entry, beginning with the K-th
+(``--first K``), so that N runs side by side cover them all.
 
-What is compared:
+Who takes part:
 
-1. PseudonyMed builds its own recogniser from the lexicon it brings (hospitals, occupations,
-   studies, titles), in a database of its own in a temporary folder.
-2. The very same rows are written into a lexcor store in that folder as packages, one per
-   class, none to be passed on.  The class of a concept is the GeMTeX type of PseudonyMed's
-   class; the towns of the hospitals are concepts of the class ``hospital-town``.
-3. lexident builds its recogniser from that store.
-4. For every text, both give their hits (``candidates(text)``) and their titles
-   (``candidates(text, title=True)``): start, end and type must be the same.
+1. **PseudonyMed as it is** builds its own recogniser from the lexicon it brings (hospitals,
+   occupations, studies, titles), in a database of its own in a temporary folder.
+2. **lexident** builds its recogniser from a lexcor store in that folder, into which the
+   very same rows were written as packages, one per class, none to be passed on.  The class
+   of a concept is the GeMTeX type of PseudonyMed's class; the towns of the hospitals are
+   concepts of the class ``hospital-town``; the concepts are numbered in the order in which
+   PseudonyMed reads its rows.
+3. **lexident again**, from a second store in which the concepts are numbered the other way
+   round, so that the entries come in the opposite order.
+4. **PseudonyMed with lexident's rule** (``pseudonymed_rule.py``): its own recogniser with
+   two things changed, how it tells one form from another (every listed spelling is a form)
+   and the order in which it tries the forms of a token (the token as it stands, then its
+   stems, where PseudonyMed goes by the order of a set, which changes from run to run).
 
-The concepts are numbered in the order in which PseudonyMed reads its rows.  That order
-matters to both: of two entries of one class whose forms are the same words in another
-spelling, the first decides which spelling is looked for.  Numbered the other way round,
-a title is missed in 13 of the 375 texts of GraSCCo, GraSCCo_PII_V2 and Mantra.
+What is checked on every text, for the hits (``candidates(text)``) and for the titles
+(``candidates(text, title=True)``), each a start, an end and a type:
 
-Two differences are meant and would show as differences
-(``pseudonymed_differential.py`` shows both on invented lists):
+- lexident gives exactly what PseudonyMed with lexident's rule gives.  So whatever lexident
+  does otherwise than PseudonyMed as it is comes from this rule and from nothing else.
+- lexident gives the same whichever way round its entries come.
+- Every hit and title of PseudonyMed as it is, lexident gives too.  What it gives beyond
+  them is listed and counted.  A hit of PseudonyMed that lexident does not give must have
+  made way for one in another spelling: a hit beyond PseudonyMed's lies on it, or, for a
+  profession, one before it took its cue.
 
-- Where a EudraCT label stands before a number of the newer EU CT form, PseudonyMed's
-  ``candidates`` give the number twice (its pipeline drops the second), lexident gives it
-  once.
-- Where entries of two classes match the same words, one as written and one by its stem,
-  PseudonyMed's answer changes from run to run, lexident's does not.
+Any other difference fails the run.  A registry number that PseudonyMed's ``candidates``
+give twice (a EudraCT label before a number of the newer EU CT form; its pipeline drops the
+second) counts once, as lexident gives it.
 
 PseudonyMed's data folder is set to the temporary folder before anything of it is imported,
 so that no real pseudonym database is opened.  Without ``--show`` the output names places
@@ -67,8 +75,10 @@ parser.add_argument("--entries", action="store_true",
                     help="compare on texts made of the entries themselves as well")
 parser.add_argument("--every", type=int, default=1, metavar="N",
                     help="with --entries: of every N-th entry only")
+parser.add_argument("--first", type=int, default=0, metavar="K",
+                    help="with --every: beginning with the K-th entry (0 to N-1)")
 parser.add_argument("--work", type=Path, help="where the temporary folder is made")
-parser.add_argument("--show", action="store_true", help="print the wording of differing hits")
+parser.add_argument("--show", action="store_true", help="print the wording of the hits listed")
 args = parser.parse_args()
 if not args.folders and not args.entries:
     parser.error("no texts: give folders, or --entries")
@@ -84,19 +94,11 @@ from lexcor.words import TRANSLITERATION  # noqa: E402
 from pseudonymed.detection import identifiers as pseudonymed  # noqa: E402
 
 import lexident  # noqa: E402
-from lexident.types import (  # noqa: E402
-    HOSPITAL_TOWN,
-    ID,
-    LOCATION_HOSPITAL,
-    NAME_TITLE,
-    OTHER,
-    PROFESSION,
-)
+from lexident.types import HOSPITAL_TOWN  # noqa: E402
 
-TYPE = {pseudonymed.CATEGORY_HOSPITAL: LOCATION_HOSPITAL,
-        pseudonymed.CATEGORY_PROFESSION: PROFESSION, pseudonymed.CATEGORY_STUDY: ID,
-        pseudonymed.CATEGORY_TITLE: NAME_TITLE, pseudonymed.CATEGORY_OTHER: OTHER}
-Hits = list[tuple[int, int, str]]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pseudonymed_rule import TYPE, WithEverySpelling, beside, given  # noqa: E402
+
 Row = tuple[str, str, str]  # term, PseudonyMed's class, its addition in JSON
 # a sentence with the cue of every class, and sentences with one cue or none
 CUES = "Er arbeitet als {0}, Teilnahme an der Studie."
@@ -152,14 +154,30 @@ def made_of(rows: list[Row]) -> list[tuple[str, str]]:
     return found
 
 
-def packages(rows: list[Row]) -> tuple[list[lexcor.Package], int]:
+def with_rule(rows: list[Row]) -> WithEverySpelling:
+    """PseudonyMed's recogniser with lexident's rule, filled as PseudonyMed fills its own:
+    the rows in their order, then the towns of the hospitals in theirs."""
+    recogniser = WithEverySpelling()
+    towns = set()
+    for term, category, extra in rows:
+        recogniser.add(term, category)
+        if category == pseudonymed.CATEGORY_HOSPITAL:
+            towns.add(pseudonymed._place_from(extra))
+    for town in sorted(towns - {""}):
+        recogniser.add_place(town)
+    return recogniser
+
+
+def packages(rows: list[Row], turned: bool = False) -> tuple[list[lexcor.Package], int]:
     """PseudonyMed's rows (term, class, addition) as packages, one per class, and how many
-    towns with a hospital they name.  A concept's code is the number of its row."""
+    towns with a hospital they name.  A concept's code is the number of its row, counted
+    from the last row when ``turned``."""
     concepts: dict[str, list[lexcor.Concept]] = collections.defaultdict(list)
     towns = set()
     for number, (term, category, extra) in enumerate(rows):
+        code = f"{len(rows) - 1 - number if turned else number:06d}"
         concepts[category].append(lexcor.Concept(
-            f"{number:06d}", term, TYPE.get(category, category), terms=[lexcor.Term(term)]))
+            code, term, TYPE.get(category, category), terms=[lexcor.Term(term)]))
         if category == pseudonymed.CATEGORY_HOSPITAL:
             towns.add(pseudonymed._place_from(extra))
     towns.discard("")
@@ -173,17 +191,18 @@ def packages(rows: list[Row]) -> tuple[list[lexcor.Package], int]:
             for category, listed in sorted(concepts.items()) if listed], len(towns)
 
 
-def measured(recogniser: Any, text: str) -> tuple[Hits, Hits, float]:
-    """Hits and titles of one recogniser on one text as (start, end, type), and the time."""
-    begun = time.perf_counter()
-    found = recogniser.candidates(text), recogniser.candidates(text, title=True)
-    taken = time.perf_counter() - begun
-    if isinstance(recogniser, pseudonymed.Recogniser):
-        hits, titles = ([(c.start, c.end, TYPE.get(c.category, c.category)) for c in part]
-                        for part in found)
-    else:
-        hits, titles = ([(c.start, c.end, c.cls) for c in part] for part in found)
-    return hits, titles, taken
+def lexident_from(rows: list[Row], file: Path, turned: bool = False) -> tuple[Any, float]:
+    """lexident's recogniser from a store with the rows as packages, and the time it took
+    to build once the store was written."""
+    with lexident.open_store(file) as store:
+        for package in packages(rows, turned)[0]:
+            store.add_package(package)
+        begun = time.perf_counter()
+        return lexident.recogniser(store), time.perf_counter() - begun
+
+
+def forms(recogniser: Any) -> int:
+    return sum(len(found) for found in recogniser.index.values())
 
 
 def main() -> int:
@@ -193,27 +212,25 @@ def main() -> int:
             f"SELECT begriff, klasse, zusatz FROM lexikon WHERE {pseudonymed._VISIBLE}"))
         theirs = pseudonymed._recogniser_from(table.connection)
     built_theirs = time.perf_counter() - begun
+    ruled = with_rule(rows)
+    ours, built_ours = lexident_from(rows, work / "lexident.sqlite")
+    turned, _built = lexident_from(rows, work / "turned.sqlite", turned=True)
     listed, towns = packages(rows)
-    begun = time.perf_counter()
-    with lexident.open_store(work / "lexident.sqlite") as store:
-        for package in listed:
-            store.add_package(package)
-        stored = time.perf_counter() - begun
-        begun = time.perf_counter()
-        ours = lexident.recogniser(store)
-        built_ours = time.perf_counter() - begun
     pairs = len({(term, category) for term, category, _extra in rows})
     print(f"rows: {len(rows)} in {len(listed)} packages ({pairs} pairs of term and class), "
           f"{towns} towns with a hospital")
-    taken_in = {TYPE.get(c, c): n for c, n in theirs.per_class.items()}
-    forms = (sum(len(v) for v in theirs.index.values()), sum(len(v) for v in ours.index.values()))
-    print(f"entries taken in: PseudonyMed {theirs.count}, lexident {ours.count}; "
-          f"forms indexed: PseudonyMed {forms[0]}, lexident {forms[1]}")
+    print(f"forms indexed: PseudonyMed {forms(theirs)}, lexident {forms(ours)} "
+          f"({forms(ours) - forms(theirs)} more: spellings PseudonyMed does not look for)")
+    print(f"entries with a form in the index: lexident {ours.count} "
+          f"({', '.join(f'{kind} {n}' for kind, n in sorted(ours.per_class.items()))}); "
+          f"PseudonyMed counts the {theirs.count} that brought a new form")
     print(f"built in: PseudonyMed {built_theirs:.1f} s (with loading its lexicon), lexident "
-          f"{built_ours:.1f} s (after {stored:.1f} s for writing the store)")
-    same_index = taken_in == ours.per_class and forms[0] == forms[1]
+          f"{built_ours:.1f} s (after writing the store)")
+    same_index = forms(ruled) == forms(ours) == forms(turned) and ours.per_class == turned.per_class
     if not same_index:
-        print(f"THE INDEXES DIFFER: per type {taken_in} and {ours.per_class}")
+        print(f"THE INDEXES DIFFER: PseudonyMed with lexident's rule has {forms(ruled)} forms, "
+              f"lexident {forms(ours)} and {forms(turned)}; entries {ours.per_class} and "
+              f"{turned.per_class}")
 
     documents = []
     for folder in args.folders:
@@ -221,41 +238,58 @@ def main() -> int:
         print(f"texts: {len(found)} in {folder}")
         documents += found
     if args.entries:
-        found = made_of(rows[::args.every])
-        print(f"texts: {len(found)} made of {len(rows[::args.every])} entries")
+        chosen = rows[args.first::args.every]
+        found = made_of(chosen)
+        print(f"texts: {len(found)} made of {len(chosen)} entries")
         documents += found
-    totals: collections.Counter[str] = collections.Counter()
-    per_type: collections.Counter[str] = collections.Counter()
+    count: collections.Counter[str] = collections.Counter()
+    more: collections.Counter[str] = collections.Counter()
     seconds = [0.0, 0.0]
-    differing = []
     told = time.perf_counter()
     for number, (name, text) in enumerate(documents):
         if time.perf_counter() - told > 60:
             told = time.perf_counter()
             print(f"... {number} of {len(documents)} texts", file=sys.stderr)
-        hits_theirs, titles_theirs, taken = measured(theirs, text)
-        seconds[0] += taken
-        hits_ours, titles_ours, taken = measured(ours, text)
-        seconds[1] += taken
-        totals.update(characters=len(text), hits=len(hits_theirs), titles=len(titles_theirs))
-        per_type.update(kind for _a, _b, kind in hits_theirs + titles_theirs)
-        if (hits_theirs, titles_theirs) != (hits_ours, titles_ours):
-            only_theirs = sorted(set(hits_theirs + titles_theirs) - set(hits_ours + titles_ours))
-            only_ours = sorted(set(hits_ours + titles_ours) - set(hits_theirs + titles_theirs))
-            differing.append(name)
-            print(f"DIFFERS: {name}")
-            for label, spans in (("only PseudonyMed", only_theirs), ("only lexident", only_ours)):
-                for start, end, kind in spans:
-                    wording = f" {text[start:end]!r}" if args.show else ""
-                    print(f"  {label}: {start}-{end} {kind}{wording}")
-            if not only_theirs and not only_ours:
-                print("  the same hits in another order or number")
-    print(f"compared: {len(documents)} texts, {totals['characters']} characters, "
-          f"{totals['hits']} hits and {totals['titles']} titles "
-          f"({', '.join(f'{kind} {n}' for kind, n in sorted(per_type.items()))})")
+        begun = time.perf_counter()
+        hits_theirs, titles_theirs = given(theirs, text)
+        seconds[0] += time.perf_counter() - begun
+        begun = time.perf_counter()
+        hits_ours, titles_ours = given(ours, text)
+        seconds[1] += time.perf_counter() - begun
+        beyond, way, unexplained = (
+            part_of_hits + part_of_titles for part_of_hits, part_of_titles
+            in zip(beside(hits_theirs, hits_ours), beside(titles_theirs, titles_ours),
+                   strict=True))
+        count.update(characters=len(text), hits=len(hits_theirs), titles=len(titles_theirs),
+                     hits_ours=len(hits_ours), titles_ours=len(titles_ours),
+                     made_way=len(way), unexplained=len(unexplained), with_more=bool(beyond))
+        more.update(kind for _start, _end, kind in beyond)
+        lines = [("beyond PseudonyMed", hit) for hit in beyond]
+        lines += [("made way", hit) for hit in way]
+        lines += [("NOT GIVEN, UNEXPLAINED", hit) for hit in unexplained]
+        if given(ruled, text) != (hits_ours, titles_ours):
+            count["not_the_rule"] += 1
+            lines.append(("NOT WHAT PSEUDONYMED WITH THE RULE GIVES", (0, 0, "")))
+        if given(turned, text) != (hits_ours, titles_ours):
+            count["by_order"] += 1
+            lines.append(("OTHERWISE WITH THE ENTRIES THE OTHER WAY ROUND", (0, 0, "")))
+        if lines:
+            print(f"{name}:")
+            for label, (start, end, kind) in lines:
+                wording = f" {text[start:end]!r}" if args.show and end else ""
+                print(f"  {label}: {start}-{end} {kind}{wording}" if end else f"  {label}")
+    print(f"compared: {len(documents)} texts, {count['characters']} characters")
+    print(f"PseudonyMed: {count['hits']} hits and {count['titles']} titles; lexident: "
+          f"{count['hits_ours']} hits and {count['titles_ours']} titles")
+    print(f"beyond PseudonyMed: {sum(more.values())} in {count['with_more']} texts"
+          + (f" ({', '.join(f'{kind} {n}' for kind, n in sorted(more.items()))})" if more else ""))
+    print(f"of PseudonyMed's, made way for a hit in another spelling: {count['made_way']}; "
+          f"not given and unexplained: {count['unexplained']}")
+    print(f"texts where lexident is not PseudonyMed with lexident's rule: {count['not_the_rule']}")
+    print(f"texts where the order of the entries matters: {count['by_order']}")
     print(f"time for all texts: PseudonyMed {seconds[0]:.2f} s, lexident {seconds[1]:.2f} s")
-    print(f"differing texts: {len(differing)}")
-    return 0 if same_index and not differing and documents else 1
+    failed = count["unexplained"] + count["not_the_rule"] + count["by_order"]
+    return 0 if same_index and not failed and documents else 1
 
 
 if __name__ == "__main__":

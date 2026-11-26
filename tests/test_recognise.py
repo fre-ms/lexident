@@ -177,10 +177,99 @@ def test_what_a_package_calls_an_abbreviation_is_matched_only_as_written() -> No
     assert plain.add("Hb", "laboratory") == 0  # too short to be matched in any spelling
 
 
-def test_of_two_spellings_of_the_same_words_the_first_is_looked_for() -> None:
-    studies = listing(("ZEBRA", ID), ("ZeBrA", ID))
-    assert studies.per_class == {ID: 1}
-    assert found(studies, "Studie ZEBRA, Studie ZeBrA") == [("ZEBRA", ID)]
+# -- every listed spelling -------------------------------------------------------------------------
+def test_two_acronyms_that_differ_in_case_only_are_both_looked_for() -> None:
+    for entries in ((("ZEBRA", ID), ("ZeBrA", ID)), (("ZeBrA", ID), ("ZEBRA", ID))):
+        studies = listing(*entries)
+        assert studies.per_class == {ID: 2}
+        assert found(studies, "Studie ZEBRA, Studie ZeBrA, Studie Zebra, Studie ZEBRa") == [
+            ("ZEBRA", ID), ("ZeBrA", ID)]
+    studies = recogniser_of([entry("ZEBRA", "S1", ID), entry("ZeBrA", "S2", ID)])
+    assert [[a.code for a in m.assignments] for m in studies.tag("Studien ZeBrA und ZEBRA")] \
+        == [["S2"], ["S1"]]
+
+
+def test_two_titles_that_differ_in_case_are_both_looked_for() -> None:
+    text = "Dipl.-Med. Erika Beispiel und Dipl.-med. Hans Meier, nicht DIPL.-MED. Otto Muster"
+    people = [at(text, name) for name in ("Erika Beispiel", "Hans Meier", "Otto Muster")]
+    for entries in ((("Dipl.-Med.", NAME_TITLE), ("Dipl.-med.", NAME_TITLE)),
+                    (("Dipl.-med.", NAME_TITLE), ("Dipl.-Med.", NAME_TITLE))):
+        mentions = listing(*entries).tag(text, people)
+        assert [(m.text, [a.term for a in m.assignments]) for m in mentions] == [
+            ("Dipl.-Med.", ["Dipl.-Med."]), ("Dipl.-med.", ["Dipl.-med."])]
+
+
+def test_an_entry_without_a_capital_is_found_beside_one_with_it() -> None:
+    text = "im Musterwerk und im musterwerk"
+    for entries in ([entry("Musterwerk", "W1", OTHER), entry("musterwerk", "W2", OTHER)],
+                    [entry("musterwerk", "W2", OTHER), entry("Musterwerk", "W1", OTHER)]):
+        listed = recogniser_of(entries)
+        assert listed.per_class == {OTHER: 2}
+        # one mention for a place, each concept once: both list "Musterwerk", one "musterwerk"
+        assert [(m.text, [a.code for a in m.assignments]) for m in listed.tag(text)] == [
+            ("Musterwerk", ["W1", "W2"]), ("musterwerk", ["W2"])]
+    one = recogniser_of([entry("musterwerk", "W1", OTHER), entry("Musterwerk", "W1", OTHER)])
+    assert [(m.text, [(a.code, a.term) for a in m.assignments]) for m in one.tag(text)] == [
+        ("Musterwerk", [("W1", "Musterwerk")]), ("musterwerk", [("W1", "musterwerk")])]
+
+
+def test_a_closing_full_stop_is_a_spelling_of_its_own() -> None:
+    for entries in ([entry("Dr. med.", "D1", OTHER), entry("Dr med", "D2", OTHER)],
+                    [entry("Dr med", "D2", OTHER), entry("Dr. med.", "D1", OTHER)]):
+        mentions = recogniser_of(entries).tag("Dr. med. und Dr med und Dr. med")
+        # the entry with the full stop takes it where it stands; without it, both are meant
+        assert [(m.text, [a.code for a in m.assignments]) for m in mentions] == [
+            ("Dr. med.", ["D1"]), ("Dr med", ["D1", "D2"]), ("Dr. med", ["D1", "D2"])]
+
+
+def test_entries_that_match_the_very_same_texts_are_one_form() -> None:
+    listed = Recogniser()
+    assert listed.add("Köchin Nord", OTHER) == 1
+    assert listed.add("Koechin NORD", OTHER) == 0  # the same words, the same capitals
+    assert listed.add("köchin Nord", OTHER) == 1  # no capital on the first word
+    assert listed.add("Köchin Nord.", OTHER) == 1  # a closing full stop
+    assert listed.add("Köchin Nord", OTHER, exact=True) == 1  # this spelling and no other
+    assert listed.add("Köchin Nord", "another class") == 1
+    assert listed.per_class == {OTHER: 5, "another class": 1} and listed.count == 6
+    assert sum(len(forms) for forms in listed.index.values()) == 5
+
+
+def test_the_order_of_the_entries_does_not_matter() -> None:
+    entries = [
+        entry("ZEBRA", "S1", ID), entry("ZeBrA", "S2", ID), entry("ZEBRA", "S3", ID),
+        entry("Dr. med.", "A1", NAME_TITLE), entry("Dr. Med.", "A2", NAME_TITLE),
+        entry("Dr med", "A3", NAME_TITLE), entry("Musterwerk", "W1", OTHER),
+        entry("musterwerk", "W2", OTHER), entry("Musterwerks", "W3", "employer"),
+        entry("Tischler", "P1", PROFESSION), entry("TISCHLER", "S4", ID),
+        entry("Klinikum Musterstadt gGmbH", "H1", LOCATION_HOSPITAL),
+        entry("Klinikum Musterstadt (Aue)", "H2", LOCATION_HOSPITAL),
+        entry("Musterstadt", "T1", HOSPITAL_TOWN), entry("Musterstadt (Aue)", "T2", HOSPITAL_TOWN),
+        entry("Krankenhaus Musterstadt", "C1", OTHER), entry("Hb", "L1", OTHER, "abbreviation"),
+        entry("HB", "L2", OTHER, "abbreviation"), entry("Köchin", "K1", OTHER),
+        entry("Koechin", "K2", OTHER)]
+    text = ("Dr. med. Erika Beispiel, Dr med, arbeitet als TISCHLER im Musterwerk (Studie TISCHLER,"
+            " Studie ZeBrA, Studie ZEBRA). Dr. Med. Hans Meier vom musterwerk, den Musterwerks,"
+            " kam aus dem Klinikum Musterstadt (Aue) ins Krankenhaus Musterstadt und ins Klinikum"
+            " Musterstadt. Hb, HB und hb; Köchin, Koechin, KOECHINNEN.")
+    people = [at(text, "Erika Beispiel"), at(text, "Hans Meier")]
+    straight = recogniser_of(entries)
+    mentions = straight.tag(text, people)
+    assert len(mentions) == 17 and all(m.assignments for m in mentions)
+    chosen = {(m.text, m.start): [a.code for a in m.assignments] for m in mentions}
+    assert chosen["TISCHLER", text.index("TISCHLER")] == ["P1"]  # two classes: package and code
+    assert chosen["Musterwerks", text.index("Musterwerks")] == ["W3"]  # the word as it stands
+    assert chosen["Krankenhaus Musterstadt", text.index("Krankenhaus")] == ["C1"]  # not the town
+    assert chosen["Klinikum Musterstadt", text.rindex("Klinikum")] == ["H1", "H2"]
+    assert (straight.count, sum(len(forms) for forms in straight.index.values())) == (18, 55)
+    orders = [entries[::-1], entries[7:] + entries[:7], sorted(entries, key=lambda e: e.term),
+              entries[1::2] + entries[::2]]
+    for other in orders:
+        turned = recogniser_of(other)
+        assert turned.tag(text, people) == mentions
+        assert turned.candidates(text) == straight.candidates(text)
+        assert turned.candidates(text, title=True) == straight.candidates(text, title=True)
+        assert (turned.per_class, turned.count) == (straight.per_class, straight.count)
+        assert sorted(turned.index) == sorted(straight.index)
 
 
 # -- what a mention says ---------------------------------------------------------------------------
@@ -219,8 +308,21 @@ def test_of_two_classes_the_one_that_lists_the_word_as_it_stands_comes_first() -
         listed = listing((first, "one class"), (second, "another"))
         assert found(listed, "Musters") == [("Musters", "one class" if first == "Musters"
                                              else "another")]
-    listed = listing(("Muster", "one class"), ("MUSTER", "another"))
-    assert found(listed, "Muster MUSTER") == [("Muster", "one class"), ("MUSTER", "one class")]
+
+
+def test_between_two_classes_the_entry_that_comes_first_by_package_and_code_decides() -> None:
+    for codes in (("A1", "A2"), ("A2", "A1")):
+        entries = [entry("Muster", codes[0], "one class"), entry("MUSTER", codes[1], "another")]
+        wins = "one class" if codes[0] == "A1" else "another"
+        for order in (entries, entries[::-1]):
+            assert found(recogniser_of(order), "Muster MUSTER") == [("Muster", wins),
+                                                                    ("MUSTER", wins)]
+    # a town that has a hospital comes after every listed entry
+    entries = [entry("Musterstadt", "A1", HOSPITAL_TOWN),
+               entry("Klinikum Musterstadt", "Z9", "my own")]
+    for order in (entries, entries[::-1]):
+        assert found(recogniser_of(order), "Klinikum Musterstadt") == [
+            ("Klinikum Musterstadt", "my own")]
 
 
 def test_a_registry_number_is_assigned_no_concept() -> None:
@@ -357,7 +459,27 @@ def test_packages_are_recognised_without_any_store() -> None:
 
 
 def test_the_library_says_its_version_and_its_types() -> None:
-    assert lexident.__version__ == "0.1.0"
+    assert lexident.__version__ == "0.2.0"
     assert len(lexident.TYPES) == len(set(lexident.TYPES)) == 25
     assert {LOCATION_HOSPITAL, PROFESSION, ID, NAME_TITLE, OTHER} <= set(lexident.TYPES)
     assert lexident.HOSPITAL_TOWN not in lexident.TYPES
+
+
+def test_the_annotation_document_keeps_a_persons_decisions(tmp_path: Path) -> None:
+    text = "Herr Tischler, gelernter Tischler, kam aus der Musterklinik Nord; Studie NCT01234567."
+    invented = Package(url="https://example.org/CodeSystem/invented", version="1", concepts=[
+        Concept("H1", "Musterklinik Nord GmbH", LOCATION_HOSPITAL),
+        Concept("P1", "Tischler", PROFESSION)])
+    with lexident.open_store(tmp_path / "lexident.sqlite") as store:
+        store.add_package(invented)
+        document = lexident.annotate(text, store)
+        assert document.made_with == f"lexident {lexident.__version__}"
+        assert [p["url"] for p in document.packages] == ["https://example.org/CodeSystem/invented"]
+        assert [(n.exact, a.cls) for n, a in document.assignments(None)] == [
+            ("Tischler", PROFESSION), ("Musterklinik Nord", LOCATION_HOSPITAL),
+            ("NCT01234567", ID)]
+        document.reject(document.mentions[0].id)
+        again = lexident.annotate(text, store, annotation=document)
+        assert [a.status for _n, a in again.assignments(None)] == [
+            "rejected", "proposed", "proposed"]
+        assert "Tischler" not in str(again.positions()) and PROFESSION in str(again.positions())

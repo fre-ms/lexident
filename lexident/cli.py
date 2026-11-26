@@ -6,7 +6,7 @@
     lexident packages import FILE [--url URL] [--version V] [--title T] [--redistributable]
     lexident packages export PACKAGE FILE [--own-use]
     lexident packages remove PACKAGE
-    lexident tag FILE [--package PACKAGE]... [--class TYPE]...
+    lexident tag FILE [--package PACKAGE]... [--class TYPE]... [--annotation FILE]
 
 ``lexident tag`` finds what the lists say, each class by its rule of context, and the
 registry numbers of studies.  It finds no titles: they count only beside persons, and those
@@ -32,7 +32,10 @@ def _tag(text: str, store: Store, packages: Iterable[str] | None,
 
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run one command; returns the exit code."""
-    return run(arguments, program="lexident", library="lexident", tagger=_tag)
+    from lexident import __version__
+
+    return run(arguments, program="lexident", library="lexident", tagger=_tag,
+               version=__version__)
 
 
 if __name__ == "__main__":

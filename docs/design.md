@@ -102,6 +102,13 @@ some 730,000 characters of German prose:
   numbers always.
 - **Title**: only directly beside a name that was found.
 
+Every listed spelling of an entry is looked for. Where two entries of a class have the same words, they are
+one form only when they match the very same texts; otherwise each is a form of its own: "Dipl.-Med." beside
+"Dipl.-med.", an acronym in other capitals, a word with and without a capital at its start, a name with and
+without its closing full stop. What is found therefore does not depend on the order in which a store hands out
+its entries. PseudonyMed looks for the first of two spellings only; here lexident finds more than PseudonyMed,
+on purpose (since 0.2.0).
+
 They enter at the place lexcor gives a library's rules (its design, section 4.5).
 
 ### 5.2 Patterns
@@ -186,18 +193,27 @@ keeps it. So:
 1. **0.1** The lists with their rules of context and the registry numbers: what PseudonyMed's step
    "Identifikatoren" does today. The bench with GraSCCo_PII_V2 and PseudonyMed's present result as the line.
 
-   *Begun, lexident 0.1.0.* The recogniser of that step is here as a library with a command line, and it
-   finds what PseudonyMed finds: built from the same 49,343 rows, both give the same hits and titles on the
-   375 texts of GraSCCo, GraSCCo_PII_V2 and Mantra (531,452 characters), on texts made of every entry in the
-   spellings a letter may use (36.7 million characters, 310,626 hits and 19,355 titles), and on 50,000
-   invented texts over invented lists. The two scripts are in `bench/`. Two things lexident does otherwise,
-   on purpose: a registry number that two patterns find is given once, and where entries of two classes match
-   the same words the answer no longer changes from run to run. Kept as it was, and to be decided before the
-   lists move: of two entries of one class with the same words in another spelling only the first spelling is
-   looked for, so the result depends on the order of the entries (in PseudonyMed's lists 218 acronyms and
-   titles are never found for that reason). Still to come in this stage: the lists as packages (none is
-   bundled yet; the licence of each is checked when it moves), PseudonyMed's change to an adapter, and the
-   bench by types.
+   *Begun, lexident 0.1.0; every listed spelling, and the core's annotation document, since 0.2.0.* The recogniser of that step is here as a
+   library with a command line. It finds what PseudonyMed finds and, by one rule of its own, more: every
+   listed spelling of an entry is looked for (section 5.1). PseudonyMed looks for the first of two, so that
+   218 acronyms and titles of its lists were never found and the result hung on the order of the entries.
+   Built from the same 49,343 rows, lexident indexes 83,487 forms, 205 more than PseudonyMed. What that comes
+   to:
+
+   - on the 375 texts of GraSCCo, GraSCCo_PII_V2 and Mantra (531,452 characters) both give the same 23 hits
+     and 563 titles: no letter there uses one of the other spellings;
+   - on texts made of every entry in the spellings a letter may use (36.7 million characters) PseudonyMed
+     gives 310,626 hits and 19,355 titles; lexident gives 719 beyond them (643 acronyms of studies, 47
+     titles, 29 hospitals), and 27 of PseudonyMed's make way for a hit in another spelling at their place;
+   - on 50,000 invented texts over invented lists lexident gives 1,387 hits, titles and chains of titles
+     beyond PseudonyMed's 672,645, and 371 make way.
+
+   On every one of these texts lexident gives exactly what PseudonyMed gives once three rules are changed
+   in it, and the same whichever way round its entries come. The three, all on purpose: every listed
+   spelling is looked for; where entries of two classes match the same words the answer no longer changes
+   from run to run; a registry number that two patterns find is given once. The scripts are in `bench/`.
+   Still to come in this stage: the lists as packages (none is bundled yet; the licence of each is checked
+   when it moves), PseudonyMed's change to an adapter, and the bench by types.
 2. **0.2** Patterns: contact details, numbers, dates and ages.
 3. **0.3** The patient as a package: variants, text from text recognition.
 4. **0.4** Names nobody listed, as a recogniser that is switched on; titles beside names.
