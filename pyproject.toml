@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 fre.ms
+# SPDX-License-Identifier: MIT
+
+[project]
+name = "lexident"
+version = "0.1.0"
+description = "Finds identifying information in German text and types it: lists with their rules of context, on the core lexcor."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "fre.ms", email = "fre.ms@fre.ms" }]
+keywords = ["de-identification", "pseudonymisation", "gemtex", "dictionary-matching", "german", "nlp"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Text Processing :: Linguistic",
+]
+# the core, and through it nothing but Python's standard library
+dependencies = ["lexcor>=0.1.1"]
+
+[project.scripts]
+lexident = "lexident.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "ruff>=0.6",
+  "mypy>=1.11",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["lexident"]
+
+[tool.uv.sources]
+lexcor = { git = "https://github.com/fre-ms/lexcor", tag = "v0.1.1" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+strict = true
+files = ["lexident"]

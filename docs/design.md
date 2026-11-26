@@ -3,8 +3,8 @@
 
 # lexident: design
 
-Draft 0.1, 26 November 2026. Nothing of this is built yet. What it describes exists today inside PseudonyMed
-and is to move here in stages.
+Draft 0.1, 26 November 2026. Stage 0.1 is begun (section 9). Everything else of what it describes exists
+today inside PseudonyMed and is to move here in stages.
 
 ## 1 Purpose
 
@@ -50,7 +50,7 @@ that results can be compared with corpora annotated by it and read by tools that
 | `ID` | insurance number, case number, study acronym, registry number | patterns, also behind a label ("Fall-Nr."); a list of studies |
 | `CONTACT_PHONE`, `CONTACT_FAX`, `CONTACT_EMAIL`, `CONTACT_URL` | | patterns |
 | `PROFESSION` | "gelernter Tischler" | a list of occupations, only next to a cue |
-| `OTHER` | | a user's own entries |
+| `LOCATION_OTHER`, `OTHER` | | a user's own entries |
 
 Not marked, following the guideline: eponyms ("Morbus Parkinson"), names of scales and protocols, marital
 status, religion, codes of classifications. Eponyms are the reason lexident asks lexterm which words are
@@ -59,7 +59,14 @@ medical.
 ## 4 Packages
 
 Packages are lexcor's: FHIR CodeSystems with a licence, an overlay for a user's changes, a store. The class of
-a concept is its type from section 3.
+a concept is its type from section 3. A class that is none of these types is a user's own and is matched
+wherever it stands.
+
+One class is a helper and no type: a concept of the class `hospital-town` is a town that has a hospital. It is
+never tagged itself; it forms the short names hospitals go by ("Klinikum", "Krankenhaus" and the like with the
+town), and a hit through such a name is a `LOCATION_HOSPITAL` assigned to the town's concept. Where a listed
+hospital has that very name, the hit is assigned to the hospital. A term a package calls an abbreviation is
+matched in nothing but its own spelling, as titles and the acronyms of studies always are.
 
 | Package | Source and licence | How it gets to the user |
 |---|---|---|
@@ -121,6 +128,12 @@ module, and the place where a better one can be tried against the bench.
 
 ## 6 Output
 
+- **Mentions and assignments** of lexcor, for a program that calls the library (0.1): a mention is a place in
+  the text in code points, each of its assignments says the type (as its class), the concept of the package
+  that matched (system, version, code, name, term) and how the text spells it (as written, spelling variant,
+  inflected). A mention names every concept that lists its words, as five studies may share an acronym. A
+  registry number found by its form is assigned no concept: the code is `registry-number`, the system empty. A
+  chain of titles beside a person is one mention with the concepts of its titles.
 - **The annotation document** of lexcor, with the type as the class of each assignment.
 - **UIMA CAS** with the layer and the types of the guideline, the form of the annotated corpus named below, so
   that a result opens in INCEpTION and a corpus annotated there can be read.
@@ -172,6 +185,19 @@ keeps it. So:
 
 1. **0.1** The lists with their rules of context and the registry numbers: what PseudonyMed's step
    "Identifikatoren" does today. The bench with GraSCCo_PII_V2 and PseudonyMed's present result as the line.
+
+   *Begun, lexident 0.1.0.* The recogniser of that step is here as a library with a command line, and it
+   finds what PseudonyMed finds: built from the same 49,343 rows, both give the same hits and titles on the
+   375 texts of GraSCCo, GraSCCo_PII_V2 and Mantra (531,452 characters), on texts made of every entry in the
+   spellings a letter may use (36.7 million characters, 310,626 hits and 19,355 titles), and on 50,000
+   invented texts over invented lists. The two scripts are in `bench/`. Two things lexident does otherwise,
+   on purpose: a registry number that two patterns find is given once, and where entries of two classes match
+   the same words the answer no longer changes from run to run. Kept as it was, and to be decided before the
+   lists move: of two entries of one class with the same words in another spelling only the first spelling is
+   looked for, so the result depends on the order of the entries (in PseudonyMed's lists 218 acronyms and
+   titles are never found for that reason). Still to come in this stage: the lists as packages (none is
+   bundled yet; the licence of each is checked when it moves), PseudonyMed's change to an adapter, and the
+   bench by types.
 2. **0.2** Patterns: contact details, numbers, dates and ages.
 3. **0.3** The patient as a package: variants, text from text recognition.
 4. **0.4** Names nobody listed, as a recogniser that is switched on; titles beside names.

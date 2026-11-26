@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 fre.ms
+# SPDX-License-Identifier: MIT
+"""The command line: the core's, under lexident's name, with lexident's store and rules.
+
+    lexident packages list
+    lexident packages import FILE [--url URL] [--version V] [--title T] [--redistributable]
+    lexident packages export PACKAGE FILE [--own-use]
+    lexident packages remove PACKAGE
+    lexident tag FILE [--package PACKAGE]... [--class TYPE]...
+
+``lexident tag`` finds what the lists say, each class by its rule of context, and the
+registry numbers of studies.  It finds no titles: they count only beside persons, and those
+a program hands over (:func:`lexident.tag` with ``persons``).  Everything else, the
+languages and ``--json`` included, is as :mod:`lexcor.cli` says.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+from lexcor.cli import main as run
+from lexcor.recognise import Mention
+from lexcor.store import Store
+
+from lexident.recognise import tag
+
+
+def _tag(text: str, store: Store, packages: Iterable[str] | None,
+         classes: Iterable[str] | None) -> list[Mention]:
+    return tag(text, store, packages, classes)
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Run one command; returns the exit code."""
+    return run(arguments, program="lexident", library="lexident", tagger=_tag)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
