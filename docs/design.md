@@ -1,0 +1,187 @@
+<!-- SPDX-FileCopyrightText: 2026 fre.ms -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# lexident: design
+
+Draft 0.1, 26 November 2026. Nothing of this is built yet. What it describes exists today inside PseudonyMed
+and is to move here in stages.
+
+## 1 Purpose
+
+lexident finds identifying information in German clinical text: names, dates, places, hospitals, occupations,
+numbers, contact details. It says where each stands and of which type it is, for a person to check. It does not
+replace anything: what becomes a pseudonym, what is blacked out and what may stay is for the program that calls
+it.
+
+It stands on **lexcor**, the core it shares with lexterm: packages and their store, recognition in four stages
+with kinds of match, the annotation document with origin and status, the windows, the bench. lexident adds what
+is about identifying information: its packages, its rules of context, its patterns, its types and its output.
+
+The conditions of the core hold here too: no special hardware, packaging, the same result for the same input.
+
+## 2 Where it stands
+
+| Part | What it does |
+|---|---|
+| optdoc | cleans up scans and photos and reads their text |
+| lexterm | finds medical terms; tells which words must not be taken for a name |
+| **lexident** | finds identifying information and types it |
+| PseudonyMed | joins the three and keeps what is its own: pseudonyms and their store, redaction in text and PDF, the re-check, the estimate of residual risk, re-identification, the steps of its window |
+
+PseudonyMed decides what happens to a mention. An example of why this must stay apart: the annotation guideline
+lexident follows marks every date, PseudonyMed replaces only the date of birth. lexident finds and types;
+the caller chooses.
+
+## 3 Types
+
+The types are those of the GeMTeX annotation guideline for de-identification (2nd version, September 2025), so
+that results can be compared with corpora annotated by it and read by tools that know it.
+
+| Type | Examples | Found by |
+|---|---|---|
+| `NAME_PATIENT`, `NAME_RELATIVE` | the patient, a wife, a guardian | the patient's package (stage 3); names of people nobody listed by a recogniser that is switched on (stage 4) |
+| `NAME_DOCTOR`, `NAME_EXT` | referrers, authors, other persons | the patient's package where the caller knows them; stage 4 |
+| `NAME_TITLE` | "Dr. med.", "Prof." | a list, only directly beside a name (stage 4) |
+| `NAME_USERNAME` | a signature code | pattern |
+| `DATE_BIRTH`, `DATE_DEATH`, `DATE` | | patterns for dates in every form German letters use, also written out; birth and death by the label before them or the patient's package |
+| `AGE` | "66-jährig", "im Alter von 66 Jahren" | pattern |
+| `LOCATION_STREET`, `LOCATION_CITY`, `LOCATION_ZIP`, `LOCATION_COUNTRY`, `LOCATION_STATE` | | the patient's package; lists of municipalities and postcodes with rules of context |
+| `LOCATION_HOSPITAL`, `LOCATION_ORGANIZATION` | | lists (hospitals of Germany and Switzerland; Austria fetched on request), a user's own entries |
+| `ID` | insurance number, case number, study acronym, registry number | patterns, also behind a label ("Fall-Nr."); a list of studies |
+| `CONTACT_PHONE`, `CONTACT_FAX`, `CONTACT_EMAIL`, `CONTACT_URL` | | patterns |
+| `PROFESSION` | "gelernter Tischler" | a list of occupations, only next to a cue |
+| `OTHER` | | a user's own entries |
+
+Not marked, following the guideline: eponyms ("Morbus Parkinson"), names of scales and protocols, marital
+status, religion, codes of classifications. Eponyms are the reason lexident asks lexterm which words are
+medical.
+
+## 4 Packages
+
+Packages are lexcor's: FHIR CodeSystems with a licence, an overlay for a user's changes, a store. The class of
+a concept is its type from section 3.
+
+| Package | Source and licence | How it gets to the user |
+|---|---|---|
+| hospitals of Germany | Destatis, directory of hospitals | bundled |
+| hospitals of Switzerland | Federal Office of Public Health | bundled |
+| hospitals of Austria | ministry of health; reprint only for non-commercial purposes | fetched from the ministry on the user's request |
+| occupations | classification of occupations (KldB 2010) | bundled |
+| academic titles | own list | bundled |
+| clinical studies | ClinicalTrials.gov and the German register DRKS | bundled |
+| municipalities, postcodes | Destatis; OpenStreetMap (ODbL) | bundled |
+| a user's own entries | | the user's |
+
+These are the lists PseudonyMed carries today, with the licences its README names; each is checked again when
+it moves.
+
+**The patient is a package too, handed over by the caller for one call** (stage 3): name, birth name, date of
+birth, address, telephone, e-mail, insurance number, relatives, referrers, case numbers. lexident never keeps
+it: it is not written to the store, and nothing of it goes into a log.
+
+## 5 What lexident adds to recognition
+
+### 5.1 Rules of context
+
+A word of a list identifies someone only in some surroundings. The rules are those PseudonyMed has tried on
+some 730,000 characters of German prose:
+
+- **Hospital**: anywhere, by its official name and its main part; a name of one word only beside a word for
+  hospital; "Klinikum", "Krankenhaus" and the like with a town that has a hospital.
+- **Occupation**: only with a cue directly before ("gelernter", "arbeitet als", "Beruf:") or after ("von
+  Beruf", "im Ruhestand"), or in the paragraph of the social history; never after a form of address. "Bauer"
+  after "Herr" is a name.
+- **Study**: an acronym only in its registered spelling and with a word for study in the same line; registry
+  numbers always.
+- **Title**: only directly beside a name that was found.
+
+They enter at the place lexcor gives a library's rules (its design, section 4.5).
+
+### 5.2 Patterns
+
+What has a form and no list: dates, ages, telephone and fax numbers, e-mail and web addresses, insurance
+numbers, bank numbers, registry numbers, and values behind a label. Each pattern is a small recogniser of its
+own with its type. Patterns tolerate what text recognition does to digits and letters (0 and O, 1 and l),
+because scans are where they are needed most.
+
+### 5.3 Variants of a known person
+
+From the patient's package lexident forms what a text may spell: the name in every case and order, with and
+without title and form of address, the date of birth in every form, the street with and without number, and,
+for text from text recognition, forms that are a few letters off. This is PseudonyMed's present recognition of
+the patient; here a spelling a little off is wanted, because the truth is known: the patient's name is in the
+text, the question is only where.
+
+### 5.4 Names nobody listed
+
+Relatives, colleagues and places that no package holds are found today by a language model (spaCy's German
+model) inside PseudonyMed, with rules that keep medical words and ordinary nouns from being taken for names.
+In lexident this is a **recogniser that is switched on** (lexcor's design, section 4.7): the first learning
+module, and the place where a better one can be tried against the bench.
+
+## 6 Output
+
+- **The annotation document** of lexcor, with the type as the class of each assignment.
+- **UIMA CAS** with the layer and the types of the guideline, the form of the annotated corpus named below, so
+  that a result opens in INCEpTION and a corpus annotated there can be read.
+- **Without the wording.** An annotation document holds the words it found, and those words are the patient's
+  data. For reports and logs lexident writes a form with positions and types only.
+
+There is no output for FHIR: an identifier in a text is not a concept.
+
+## 7 Bench
+
+A corpus annotated by people with exactly these types is freely available: **GraSCCo_PII_V2** (Zenodo
+15747389, CC BY 4.0), 63 invented German discharge letters, 248,686 characters, 1,436 annotations:
+
+| Type | Annotations | | Type | Annotations |
+|---|---:|---|---|---:|
+| `DATE` | 632 | | `LOCATION_STREET` | 36 |
+| `NAME_PATIENT` | 166 | | `LOCATION_HOSPITAL` | 35 |
+| `NAME_DOCTOR` | 154 | | `CONTACT_PHONE` | 19 |
+| `NAME_TITLE` | 139 | | `AGE` | 19 |
+| `DATE_BIRTH` | 61 | | `CONTACT_FAX` | 8 |
+| `LOCATION_CITY` | 59 | | `PROFESSION` | 2 |
+| `ID` | 59 | | seven further types | 10 |
+| `LOCATION_ZIP` | 38 | | | |
+
+What it shows before anything is measured: the lists of today's identifier step (hospitals, occupations,
+studies) answer for well under a tenth of what a letter holds; dates and names are most of it. The worth of
+lexident is in stages 2 to 4.
+
+The bench measures, per type, what is found and what is tagged wrongly, for each stage and for PseudonyMed as
+it is today. **PseudonyMed today is the line no stage may fall below.** That line is measured
+([report](../reports/Vergleichslinie%20PseudonyMed.md), in German): with the patient's name and date of birth
+known, PseudonyMed covers 34 % of all annotations and 60 % of those that are not plain dates; the patient's
+name in 96 % of its places (the rest are initials, "Herr K."), the date of birth in all. Telephone and fax
+numbers and ages it does not look for at all, and of its hits one in three stands at no annotated place.
+
+## 8 Moving out of PseudonyMed
+
+PseudonyMed's promise is that nothing identifying leaves the computer unnoticed, and its recognition is what
+keeps it. So:
+
+- a stage moves only when lexident's result on the bench is at least PseudonyMed's;
+- before and after every stage PseudonyMed's outputs on its synthetic documents are compared byte for byte, as
+  was done when its identifiers were renamed;
+- PseudonyMed's re-check, which searches the finished document once more, uses lexident as well and stays
+  PseudonyMed's.
+
+## 9 Stages
+
+1. **0.1** The lists with their rules of context and the registry numbers: what PseudonyMed's step
+   "Identifikatoren" does today. The bench with GraSCCo_PII_V2 and PseudonyMed's present result as the line.
+2. **0.2** Patterns: contact details, numbers, dates and ages.
+3. **0.3** The patient as a package: variants, text from text recognition.
+4. **0.4** Names nobody listed, as a recogniser that is switched on; titles beside names.
+
+After 0.4 PseudonyMed holds no recognition of its own.
+
+## 10 Open questions
+
+1. **Dates**: the guideline marks all of them, and they are 44 % of the corpus. Whether a caller wants them
+   depends on its purpose; lexident marks them and lets a caller choose types.
+2. **The estimate of residual risk** is PseudonyMed's. It could become a library of its own later; it reads
+   lexident's result but is not part of it.
+3. **The first learning module** for names (section 5.4): keep spaCy's model, or measure others first.
+4. **Lists of other countries.**
