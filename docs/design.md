@@ -153,7 +153,8 @@ The bench measures, per type, what is found and what is tagged wrongly, for each
 it is today. **PseudonyMed today is the line no stage may fall below.** That line is measured
 ([report](../reports/Vergleichslinie%20PseudonyMed.md), in German): with the patient's name and date of birth
 known, PseudonyMed covers 34 % of all annotations and 60 % of those that are not plain dates; the patient's
-name in 96 % of its places (the rest are initials, "Herr K."), the date of birth in all. Telephone and fax
+name in 99 % of its places (since the first measurement showed that it missed the surname shortened to its
+initial, "Herr K.", and a rule for that was added), the date of birth in all. Telephone and fax
 numbers and ages it does not look for at all, and of its hits one in three stands at no annotated place.
 
 ## 8 Moving out of PseudonyMed
