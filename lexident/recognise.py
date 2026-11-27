@@ -3,8 +3,8 @@
 """Recognition: where does a text name a hospital, a profession, a study, a title?
 
 The entries of the packages are indexed in the forms their class allows
-(:mod:`lexident.forms`), a text is searched token by token for the longest entry, and a hit
-counts only where the rule of context of its class holds (:mod:`lexident.context`).
+(:mod:`lexident.forms`), a text is searched token by token for the longest entry, and an
+entry counts only where the rule of context of its class holds (:mod:`lexident.context`).
 
 - Upper and lower case do not matter, except that a word entered with a capital needs one in
   the text ("Klinikum halle" is no hospital), and umlauts may be written out.
@@ -18,18 +18,41 @@ counts only where the rule of context of its class holds (:mod:`lexident.context
   folded and umlauts are written out, the same closing full stop or bracket, and the same
   capitals at the start of their words or, where nothing but the registered spelling
   counts, the same spelling of every word.
-- Where entries of several classes match the same words, the class of the entry that lists
-  the word as it stands comes before that of an entry found by its stem, and among those the
-  entry that comes first by package, code and term, a town that has a hospital after every
-  listed entry.
+- **Every package and class answers for itself.**  The entries of one class in one package
+  are read on their own: from each word on, the longest of them whose rule of context holds
+  is a place, a shorter one inside it is not given unless it is asked for (``nested``: then
+  it is given as a part of the place, without its rule being asked again), and the next
+  place begins after it.  What another package or another class finds has no say in
+  it, so their places may overlap: "Klinikum Nord" as a hospital, and "Klinikum" or "Nord"
+  as an entry of another class or of another package, each where its own rule holds.
+- **One mention for one span.**  Whatever stands at exactly the same words is one mention
+  with the assignments of every class, every concept and every package that lists them, by
+  package, code and class.  Neither the order of the entries nor the name or code of a
+  package has a say in what is found.  A registry number of a study is found wherever it
+  stands, and at a listed place it is one more assignment of it.
+- **A better kind of match shuts out a worse one** within one package and class: where a
+  term is listed as written, no other term of that package and class is assigned to the same
+  words by its stem.  Another package or class that matches the words by a worse kind is
+  assigned too, with its own kind.  A listed hospital shuts out the town it stands in at the
+  very same words, whatever its package.
+- **The first profession after a cue takes it**, counted within one package: a later
+  profession of that package no longer reaches back to the cue.
+- **Titles count only beside a person**, and those of all packages stand in one chain: a
+  title counts directly at a person or directly at a title that counts, whichever package
+  lists it, and the chain is one mention.
+
+:meth:`Recogniser.tag` gives the mentions by these rules; they may overlap and come by their
+start, then their end.  :meth:`Recogniser.candidates` gives places that do not overlap, as a
+program needs them that replaces what it finds: from each word on the longest span over all
+packages and classes, with every class that counts there, and the next place after it.
 
 The result is deterministic and does not depend on the order in which the entries are taken
-in: the same text and the same entries give the same hits.  These are the rules of
-PseudonyMed's identifier step, from which this module comes, but for three things: every
-spelling is looked for (there the first of two decides), the choice between classes is
-fixed (there it changes from run to run), and a registry number is given once.  A mention
-says more than a hit there did: the concepts behind it, all that list its words (a better
-kind of match shutting out a worse one), and how the text spells them.
+in.  These are the rules of PseudonyMed's identifier step, from which this module comes, but
+for four things: every spelling is looked for (there the first of two decides), a place has
+every class that counts there (there one, and which one may change from run to run), every
+package and class answers for itself (there all are one list, and places do not overlap),
+and a registry number is given once.  A mention says more than a hit there did: the concepts
+behind it and how the text spells them.
 """
 
 from __future__ import annotations
@@ -58,7 +81,8 @@ _RANK = {Kind.AS_WRITTEN: 0, Kind.VARIANT: 1, Kind.INFLECTED: 2}
 # what a registry number found by its pattern is assigned: no concept of a package
 REGISTRY_NUMBER = Assignment("", "", "registry-number", "", ID, Kind.AS_WRITTEN, "")
 Token = re.Match[str]
-Rank = tuple[bool, str, str, str]
+Group = tuple[str, str] | None  # a package and a class; None: all read as one
+Hit = tuple[Kind, Entry, str]  # how an entry matched a place, and as which class
 
 
 @dataclass(frozen=True)
@@ -79,19 +103,40 @@ class _Pattern:
     cls: str
     exact: bool  # the registered spelling only
     closing: str  # the full stop or bracket the form ends with ("Dr. med.", "Halle (Saale)")
-    first: Rank  # the entry behind it that comes first: it decides between classes
     listed: list[_Listed]
+    systems: set[str]  # the packages that list it
+
+
+@dataclass
+class _Reach:
+    """How far one package-and-class has read."""
+
+    until: int = 0  # where its present place ends
+    boundary: int = 0  # where its last profession ended: the first one after a cue takes it
+
+
+@dataclass
+class _Found:
+    """A place one package-and-class found: its span and how its entries matched it."""
+
+    start: int
+    end: int
+    hits: list[Hit]
 
 
 @dataclass(frozen=True)
 class Candidate:
-    """A place in a text that entries of one class match, the rule of context passed:
-    its span in code points, its type, and the concepts it may mean."""
+    """A place in a text that entries match, their rules of context passed: its span in
+    code points and the concepts it may mean, of every class that counts there."""
 
     start: int
     end: int
-    cls: str
     assignments: tuple[Assignment, ...] = ()
+
+    @property
+    def classes(self) -> tuple[str, ...]:
+        """The types of the place: the classes of its assignments, each once, by name."""
+        return tuple(sorted({assignment.cls for assignment in self.assignments}))
 
 
 def _connected(text: str, before: Token, token: Token) -> bool:
@@ -113,12 +158,6 @@ def _matches(original: str, normal: str, token: str, exact: bool) -> bool:
         return True
     return len(normal) >= 4 and any(
         word.endswith(s) and word[:-len(s)] == normal for s in SUFFIXES)
-
-
-def _rank(entry: Entry) -> Rank:
-    """Where an entry stands among all entries, whatever the order they are taken in: by
-    package, code and term, a town that has a hospital after every listed entry."""
-    return entry.cls == HOSPITAL_TOWN, entry.system, entry.code, entry.term
 
 
 def _kind(original: tuple[str, ...], normal: tuple[str, ...], words: Sequence[str]) -> Kind:
@@ -194,29 +233,27 @@ class Recogniser:
         known = self._known.get(key)
         if known is not None:
             known.listed.append(_Listed(original, entry))
-            known.first = min(known.first, _rank(entry))
+            known.systems.add(entry.system)
             return 0
-        pattern = _Pattern(normal, original, cls, exact, closing, _rank(entry),
-                           [_Listed(original, entry)])
+        pattern = _Pattern(normal, original, cls, exact, closing, [_Listed(original, entry)],
+                           {entry.system})
         self._known[key] = pattern
         self.index.setdefault(normal[0], []).append(pattern)
         return 1
 
     # -- matching ----------------------------------------------------------------------------------
-    def _starting_at(self, text: str, tokens: list[Token], i: int,
-                     ) -> list[tuple[int, int, _Pattern]]:
-        """Every form that matches from token ``i`` on, with the place where it ends and
-        the rank of its key: the forms listed under the token as it stands come first, then
-        those under its stems."""
+    def _starting_at(self, text: str, tokens: list[Token], i: int) -> list[tuple[int, _Pattern]]:
+        """Every form that matches from token ``i`` on, with the place where it ends: the
+        forms listed under the token as it stands and those under its stems."""
         word = norm(tokens[i].group())
         keys = [word, *(word[:-len(s)] for s in SUFFIXES
                         if word.endswith(s) and len(word) > len(s) + 3)]
-        found: list[tuple[int, int, _Pattern]] = []
-        for rank, key in enumerate(keys):
+        found: list[tuple[int, _Pattern]] = []
+        for key in keys:
             for pattern in self.index.get(key, ()):
                 end = self._end_of(text, tokens, i, pattern)
                 if end is not None:
-                    found.append((end, rank, pattern))
+                    found.append((end, pattern))
         return found
 
     def _end_of(self, text: str, tokens: list[Token], i: int, pattern: _Pattern) -> int | None:
@@ -236,123 +273,187 @@ class Recogniser:
             end += 1
         return end
 
-    def _match_at(self, text: str, tokens: list[Token], i: int, title: bool,
-                  boundary: int) -> Candidate | None:
-        """The longest entry at token ``i`` of the wanted kind (titles, or the rest) that
-        passes the rule of context of its class; None when none does."""
-        start = tokens[i].start()
-        found = sorted(self._starting_at(text, tokens, i),
-                       key=lambda hit: (-hit[0], hit[1], hit[2].first, hit[2].cls))
-        for end, _rank_of_key, pattern in found:
-            if (pattern.cls == NAME_TITLE) == title \
-                    and in_context(pattern.cls, text, start, end, boundary):
-                same = [p for e, _r, p in found if e == end and p.cls == pattern.cls]
-                return Candidate(start, end, pattern.cls, _assignments(same, tokens, i))
-        return None
-
-    def candidates(self, text: str, title: bool = False) -> list[Candidate]:
-        """The hits that pass the rule of context of their class, in reading order and
-        without overlaps; registry numbers of studies among them.  With ``title`` the titles
-        instead and nothing else: they count only beside a person (:func:`titles`)."""
+    def _read(self, text: str, title: bool, apart: bool, nested: bool = False,
+              ) -> dict[Group, list[_Found]]:
+        """The places of a text, for every package-and-class on its own (``apart``) or for
+        all read as one.  Each reads from left to right: at a word where it is free, the
+        longest span at which an entry of the wanted kind (titles, or the rest) passes the
+        rule of context of its class is a place, with every entry that matches exactly that
+        span and passes; the next place begins after it.  With ``nested`` the shorter entries
+        inside a place are given too: they are part of a place that counts, so the rule of
+        context is not asked again."""
         tokens = list(TOKEN.finditer(text))
-        found: list[Candidate] = []
-        boundary = 0  # where the last profession ended: the first one after a cue takes it
-        i = 0
-        while i < len(tokens):
-            chosen = self._match_at(text, tokens, i, title, boundary)
-            if chosen is None:
-                i += 1
-                continue
-            found.append(chosen)
-            if chosen.cls == PROFESSION:
-                boundary = chosen.end
-            while i < len(tokens) and tokens[i].start() < chosen.end:
-                i += 1
-        if not title and self.registry_numbers:
-            found += [Candidate(start, end, ID, (REGISTRY_NUMBER,))
-                      for start, end in registry_numbers(text)
-                      if not any(start < c.end and end > c.start for c in found)]
-            found.sort(key=lambda c: c.start)
+        reach: dict[Group, _Reach] = {}
+        found: dict[Group, list[_Found]] = {}
+        for i, token in enumerate(tokens):
+            start = token.start()
+            ending: dict[Group, dict[int, list[_Pattern]]] = {}
+            for end, pattern in self._starting_at(text, tokens, i):
+                if (pattern.cls == NAME_TITLE) != title:
+                    continue
+                groups: Iterable[Group] = ([(system, pattern.cls) for system in pattern.systems]
+                                           if apart else (None,))
+                for group in groups:
+                    ending.setdefault(group, {}).setdefault(end, []).append(pattern)
+            for group, ends in ending.items():
+                state = reach.setdefault(group, _Reach())
+                inside = start < state.until
+                if inside and not nested:
+                    continue
+                for end in sorted(ends, reverse=True):
+                    if inside and end > state.until:
+                        continue
+                    counting = {pattern.cls for pattern in ends[end]}
+                    if not inside:
+                        counting = {cls for cls in counting
+                                    if in_context(cls, text, start, end, state.boundary)}
+                    if not counting:
+                        continue
+                    found.setdefault(group, []).append(_Found(start, end, _hits(
+                        [pattern for pattern in ends[end] if pattern.cls in counting], tokens, i,
+                        group[0] if group else None)))
+                    if not inside:
+                        state.until, inside = end, True
+                        if PROFESSION in counting:
+                            state.boundary = end
+                    if not nested:
+                        break
         return found
 
-    def tag(self, text: str, persons: Iterable[Span] = ()) -> list[Mention]:
-        """Every hit in the text as a mention, in reading order and without overlaps.
-        ``persons`` are the spans of the people a caller found: with them, the chains of
-        titles directly before or after a person are mentions too."""
-        mentions = [Mention(c.start, c.end, text[c.start:c.end], c.assignments)
-                    for c in self.candidates(text)]
+    def candidates(self, text: str, title: bool = False) -> list[Candidate]:
+        """The places of a text that do not overlap, in reading order: all packages and
+        classes are read as one, the longest span from a word on is the place, with every
+        class that counts there, and the next place begins after it.  Registry numbers of
+        studies are among them where no place lies.  With ``title`` the titles instead and
+        nothing else: they count only beside a person (:func:`titles`)."""
+        found = [Candidate(place.start, place.end, _assignments(place.hits))
+                 for place in self._read(text, title, apart=False).get(None, [])]
+        if title or not self.registry_numbers:
+            return found
+        places = {(candidate.start, candidate.end): candidate for candidate in found}
+        for start, end in registry_numbers(text):
+            at = places.get((start, end))
+            if at is not None:
+                places[start, end] = Candidate(start, end, _ordered((*at.assignments,
+                                                                     REGISTRY_NUMBER)))
+            elif not any(start < b and end > a for a, b in places):
+                places[start, end] = Candidate(start, end, (REGISTRY_NUMBER,))
+        return sorted(places.values(), key=lambda candidate: candidate.start)
+
+    def tag(self, text: str, persons: Iterable[Span] = (), nested: bool = False,
+            ) -> list[Mention]:
+        """Every mention in the text, by its start, then its end.  Every package and class
+        answers for itself, so mentions may overlap; what stands at exactly the same words
+        is one mention with all its assignments.  ``persons`` are the spans of the people a
+        caller found: with them, the chains of titles directly before or after a person are
+        mentions too, the titles of every package in one chain.  ``nested`` asks for the
+        shorter entries of a package and class inside its longer ones as well (not inside a
+        chain of titles)."""
+        hits: dict[Span, list[Hit]] = {}
+        for found in self._read(text, title=False, apart=True, nested=nested).values():
+            for place in found:
+                hits.setdefault((place.start, place.end), []).extend(place.hits)
+        assigned = {span: _assignments(found) for span, found in hits.items()}
+        if self.registry_numbers:
+            for span in registry_numbers(text):
+                assigned[span] = _ordered((*assigned.get(span, ()), REGISTRY_NUMBER))
         people = list(persons)
         if people:
-            mentions += titles(text, self.candidates(text, title=True), people,
-                               [(m.start, m.end) for m in mentions])
-            mentions.sort(key=lambda m: m.start)
-        return mentions
+            listed: dict[Span, list[Hit]] = {}
+            for found in self._read(text, title=True, apart=True).values():
+                for place in found:
+                    listed.setdefault((place.start, place.end), []).extend(place.hits)
+            places = [Candidate(start, end, _assignments(found))
+                      for (start, end), found in sorted(listed.items())]
+            for chain in titles(text, places, people):
+                span = (chain.start, chain.end)
+                assigned[span] = _ordered((*assigned.get(span, ()), *chain.assignments))
+        return [Mention(start, end, text[start:end], assignments)
+                for (start, end), assignments in sorted(assigned.items())]
 
 
-def _assignments(patterns: Sequence[_Pattern], tokens: list[Token], i: int,
-                 ) -> tuple[Assignment, ...]:
-    """The concepts behind the forms that matched one place, each once and with the kind of
-    its match, by package and code.  A listed hospital shuts out the town it stands in, a
-    better kind a worse one; of two terms of one concept the first by its letters is named."""
-    found: list[tuple[Kind, Entry, str]] = []
+def _hits(patterns: Sequence[_Pattern], tokens: list[Token], i: int,
+          system: str | None) -> list[Hit]:
+    """How the entries behind these forms match the words from token ``i`` on: those of one
+    package when ``system`` names it, else all."""
+    found: list[Hit] = []
     for pattern in patterns:
         words = [token.group() for token in tokens[i:i + len(pattern.normal)]]
         found += [(Kind.AS_WRITTEN if pattern.exact
                    else _kind(listed.original, pattern.normal, words), listed.entry, pattern.cls)
-                  for listed in pattern.listed]
-    found = [hit for hit in found if hit[1].cls != HOSPITAL_TOWN] or found
-    best = min(_RANK[kind] for kind, _entry, _cls in found)
-    chosen: dict[tuple[str, str], Assignment] = {}
-    for kind, entry, cls in sorted((hit for hit in found if _RANK[hit[0]] == best),
-                                   key=lambda hit: _rank(hit[1])):
-        chosen.setdefault((entry.system, entry.code), Assignment(
-            entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term))
+                  for listed in pattern.listed if system is None or listed.entry.system == system]
+    return found
+
+
+def _ordered(assignments: Iterable[Assignment]) -> tuple[Assignment, ...]:
+    """The assignments of a mention in their fixed order: by package, code and class."""
+    return tuple(sorted(assignments, key=lambda a: (a.system, a.code, a.cls)))
+
+
+def _assignments(found: Sequence[Hit]) -> tuple[Assignment, ...]:
+    """The assignments of the entries that match one place, each concept once per class, by
+    package, code and class.  A listed hospital shuts out the town it stands in; within one
+    package and class a better kind shuts out a worse one; of two terms of one concept the
+    first by its letters is named."""
+    if any(cls == LOCATION_HOSPITAL and entry.cls != HOSPITAL_TOWN for _kind, entry, cls in found):
+        found = [hit for hit in found if hit[1].cls != HOSPITAL_TOWN]
+    best: dict[tuple[str, str], int] = {}
+    for kind, entry, cls in found:
+        best[entry.system, cls] = min(best.get((entry.system, cls), _RANK[kind]), _RANK[kind])
+    chosen: dict[tuple[str, str, str], Assignment] = {}
+    for kind, entry, cls in sorted(found, key=lambda hit: (hit[1].system, hit[1].code, hit[2],
+                                                           hit[1].term)):
+        if _RANK[kind] == best[entry.system, cls]:
+            chosen.setdefault((entry.system, entry.code, cls), Assignment(
+                entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term))
     return tuple(chosen.values())
 
 
 # -- titles ----------------------------------------------------------------------------------------
-def _titles_before(text: str, candidates: Sequence[Candidate], boundary: int) -> list[Candidate]:
-    """The unbroken chain of titles that ends right before ``boundary``, a person's start."""
-    chain: list[Candidate] = []
-    for candidate in reversed([c for c in candidates if c.end <= boundary]):
-        if not beside(text[candidate.end:boundary]):
-            break
-        chain.insert(0, candidate)
-        boundary = candidate.start
-    return chain
-
-
-def _titles_after(text: str, candidates: Sequence[Candidate], boundary: int) -> list[Candidate]:
-    """The unbroken chain of titles that starts right after ``boundary``, a person's end."""
-    chain: list[Candidate] = []
-    for candidate in [c for c in candidates if c.start >= boundary]:
-        if not beside(text[boundary:candidate.start]):
-            break
-        chain.append(candidate)
-        boundary = candidate.end
-    return chain
+def _chain(text: str, places: Sequence[Candidate], boundary: int, before: bool,
+           ) -> list[Candidate]:
+    """The titles that count on one side of a person: those that stand directly at
+    ``boundary`` (before the person's start, or after the person's end), those that stand
+    directly at one of these on its far side, and so on.  The places may overlap, as the
+    titles of several packages do."""
+    nearest = sorted(places, key=(lambda c: -c.end) if before else (lambda c: c.start))
+    counting: dict[Span, Candidate] = {}
+    edges, seen = [boundary], {boundary}
+    while edges:
+        edge = edges.pop()
+        for place in nearest:
+            if place.end > edge if before else place.start < edge:
+                continue
+            if not beside(text[place.end:edge] if before else text[edge:place.start]):
+                break  # and so does every place further away
+            counting[place.start, place.end] = place
+            far = place.start if before else place.end
+            if far not in seen:
+                seen.add(far)
+                edges.append(far)
+    return [counting[span] for span in sorted(counting)]
 
 
 def titles(text: str, candidates: Sequence[Candidate], persons: Iterable[Span],
            taken: Iterable[Span] = ()) -> list[Mention]:
     """The titles directly before a person ("Prof. Dr. med. <person>") or after one ("<person>,
-    Dipl.-Ing."), each unbroken chain as one mention with the concepts of its titles.
-    ``candidates`` are the titles of the text in reading order
-    (``Recogniser.candidates(text, title=True)``), ``persons`` the spans of the people a
-    caller found.  A chain that overlaps a person, a span of ``taken`` or a chain before it
-    is left out."""
+    Dipl.-Ing."), each unbroken chain as one mention from its first title to its last, with
+    the concepts of all its titles.  ``candidates`` are the titles of the text
+    (``Recogniser.candidates(text, title=True)``; those of several packages may overlap),
+    ``persons`` the spans of the people a caller found.  A chain that overlaps a person, a
+    span of ``taken`` or a chain before it is left out."""
     people = [(start, end) for start, end in persons if end > start]
     chains = [chain for start, end in people
-              for chain in (_titles_before(text, candidates, start),
-                            _titles_after(text, candidates, end)) if chain]
+              for chain in (_chain(text, candidates, start, before=True),
+                            _chain(text, candidates, end, before=False)) if chain]
     occupied = people + [(start, end) for start, end in taken if end > start]
     found: list[Mention] = []
-    for chain in sorted(chains, key=lambda c: (c[0].start, -c[-1].end)):
-        start, end = chain[0].start, chain[-1].end
+    for chain in sorted(chains, key=lambda c: (min(p.start for p in c), -max(p.end for p in c))):
+        start, end = min(place.start for place in chain), max(place.end for place in chain)
         if any(start < b and end > a for a, b in occupied):
             continue
-        concepts = dict.fromkeys(a for part in chain for a in part.assignments)
-        found.append(Mention(start, end, text[start:end], tuple(concepts)))
+        concepts = dict.fromkeys(a for place in chain for a in place.assignments)
+        found.append(Mention(start, end, text[start:end], _ordered(concepts)))
         occupied.append((start, end))
     return found
 
@@ -393,11 +494,15 @@ def recogniser(store: Store, packages: Iterable[str] | None = None,
 
 
 def tag(text: str, store: Store, packages: Iterable[str] | None = None,
-        classes: Iterable[str] | None = None, persons: Iterable[Span] = ()) -> list[Mention]:
+        classes: Iterable[str] | None = None, persons: Iterable[Span] = (),
+        nested: bool = False) -> list[Mention]:
     """Where does this text name a hospital, a profession, a study, a registry number or an
-    entry of another class?  The mentions come in reading order and do not overlap; each
-    assignment says the type (``cls``), the concept and how the text spells it.  With
-    ``persons``, the spans of the people a caller found, the titles directly beside them are
-    mentions of the type ``NAME_TITLE``.  ``packages`` (URLs) and ``classes`` (types) narrow
-    what is looked for."""
-    return recogniser(store, packages, classes).tag(text, persons)
+    entry of another class?  The mentions come by their start, then their end; each
+    assignment says the type (``cls``), the concept and how the text spells it.  Every
+    package and class answers for itself: one mention carries what stands at exactly the
+    same words in every class and package, and mentions of different packages or classes may
+    overlap.  With ``persons``, the spans of the people a caller found, the titles directly
+    beside them are mentions of the type ``NAME_TITLE``.  ``nested`` asks for the shorter
+    entries of a package and class inside its longer ones as well.  ``packages`` (URLs) and
+    ``classes`` (types) narrow what is looked for."""
+    return recogniser(store, packages, classes).tag(text, persons, nested)

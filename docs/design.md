@@ -109,6 +109,29 @@ without its closing full stop. What is found therefore does not depend on the or
 its entries. PseudonyMed looks for the first of two spellings only; here lexident finds more than PseudonyMed,
 on purpose (since 0.2.0).
 
+Nothing chooses between classes or between packages; that is for a person who checks the result (since 0.2.1):
+
+- **A place has every class that counts there.** Where entries of several classes list the same words
+  ("PILOT" as a profession, as the acronym of a study and as an entry of the user's own), every class whose
+  rule of context holds at the place is given, in one mention. A class whose rule refuses the place is absent
+  there and the others are not.
+- **Every package and class answers for itself.** The entries of one class in one package are read on their
+  own: from a word on the longest of them whose rule holds is a mention, and the next begins after it. What
+  another class or another package finds has no say in it, so mentions may overlap: "Klinikum Nord" as a
+  hospital, and "Klinikum" or "Nord" as an entry of another class or of another package inside it, each where
+  its own rule holds. Within one package and class a shorter entry inside a longer one is given only when it
+  is asked for (`nested`), then as a part of the mention around it. The first profession after a cue takes
+  the cue; this is counted within one package, so that two packages each give their first.
+- **A better kind of match shuts out a worse one within one package and class** (lexcor does so within one
+  package): where a term is listed as written, no other term of that package and class is assigned to the
+  same words by its stem; another package or class that matches them by a worse kind is assigned too, with
+  its own kind.
+- **Titles** of all packages stand in one chain beside a person: a title counts directly at the person or
+  directly at a title that counts, whichever package lists it, and the chain is one mention.
+- **Without overlaps**, for a program that replaces what it finds: `candidates` reads all packages and classes
+  as one, the longest span from a word on is the place, with every class that counts there, and the next place
+  begins after it. This is the form PseudonyMed's step has.
+
 They enter at the place lexcor gives a library's rules (its design, section 4.5).
 
 ### 5.2 Patterns
@@ -138,8 +161,11 @@ module, and the place where a better one can be tried against the bench.
 - **Mentions and assignments** of lexcor, for a program that calls the library (0.1): a mention is a place in
   the text in code points, each of its assignments says the type (as its class), the concept of the package
   that matched (system, version, code, name, term) and how the text spells it (as written, spelling variant,
-  inflected). A mention names every concept that lists its words, as five studies may share an acronym. A
-  registry number found by its form is assigned no concept: the code is `registry-number`, the system empty. A
+  inflected). A mention names every concept that lists its words, as five studies may share an acronym, in
+  every class that counts there and from every package, by package, code and class: it maps to one FHIR
+  CodeableConcept with a coding for each. Mentions come by their start, then their end, and those of different
+  packages or classes may overlap. A registry number found by its form is assigned no concept: the code is
+  `registry-number`, the system empty; where it stands at a listed place it is one more assignment of it. A
   chain of titles beside a person is one mention with the concepts of its titles.
 - **The annotation document** of lexcor, with the type as the class of each assignment.
 - **UIMA CAS** with the layer and the types of the guideline, the form of the annotated corpus named below, so
@@ -193,27 +219,32 @@ keeps it. So:
 1. **0.1** The lists with their rules of context and the registry numbers: what PseudonyMed's step
    "Identifikatoren" does today. The bench with GraSCCo_PII_V2 and PseudonyMed's present result as the line.
 
-   *Begun, lexident 0.1.0; every listed spelling, and the core's annotation document, since 0.2.0.* The recogniser of that step is here as a
-   library with a command line. It finds what PseudonyMed finds and, by one rule of its own, more: every
-   listed spelling of an entry is looked for (section 5.1). PseudonyMed looks for the first of two, so that
-   218 acronyms and titles of its lists were never found and the result hung on the order of the entries.
-   Built from the same 49,343 rows, lexident indexes 83,487 forms, 205 more than PseudonyMed. What that comes
-   to:
+   *Begun, lexident 0.1.0; every listed spelling and the core's annotation document since 0.2.0; every class
+   and every package for itself since 0.2.1.* The recogniser of that step is here as a library with a command
+   line. It finds what PseudonyMed finds and, by rules of its own, more (section 5.1): every listed spelling
+   of an entry is looked for, where PseudonyMed looks for the first of two (218 acronyms and titles of its
+   lists were never found, and the result hung on the order of the entries); a place has every class that
+   counts there, where PseudonyMed gives it one; every package and class answers for itself, where PseudonyMed
+   reads all its lists as one. Built from the same 49,343 rows, lexident indexes 83,487 forms, 205 more than
+   PseudonyMed. What that comes to:
 
    - on the 375 texts of GraSCCo, GraSCCo_PII_V2 and Mantra (531,452 characters) both give the same 23 hits
-     and 563 titles: no letter there uses one of the other spellings;
+     and 563 titles: no letter there uses one of the other spellings, and no place there has two classes or
+     lies inside another;
    - on texts made of every entry in the spellings a letter may use (36.7 million characters) PseudonyMed
-     gives 310,626 hits and 19,355 titles; lexident gives 719 beyond them (643 acronyms of studies, 47
-     titles, 29 hospitals), and 27 of PseudonyMed's make way for a hit in another spelling at their place;
-   - on 50,000 invented texts over invented lists lexident gives 1,387 hits, titles and chains of titles
-     beyond PseudonyMed's 672,645, and 371 make way.
+     gives 310,626 hits and 19,355 titles; lexident gives 1,808 mentions and 47 titles beyond them (1,581
+     acronyms of studies, 190 professions, 37 hospitals), 123 mentions with two classes (a profession that is
+     the acronym of a study as well), 2,262 mentions that overlap another, and 27 of PseudonyMed's hits make
+     way for a mention with another span;
+   - on 50,000 invented texts over invented lists in three packages lexident gives 39,422 mentions beyond
+     PseudonyMed's 489,095 hits and chains of titles, 3,179 with more than one class and 60,938 that overlap
+     another, and 616 of PseudonyMed's make way.
 
-   On every one of these texts lexident gives exactly what PseudonyMed gives once three rules are changed
-   in it, and the same whichever way round its entries come. The three, all on purpose: every listed
-   spelling is looked for; where entries of two classes match the same words the answer no longer changes
-   from run to run; a registry number that two patterns find is given once. The scripts are in `bench/`.
-   Still to come in this stage: the lists as packages (none is bundled yet; the licence of each is checked
-   when it moves), PseudonyMed's change to an adapter, and the bench by types.
+   On every one of these texts lexident gives exactly what PseudonyMed gives once these rules are in it in
+   place of its own (and a registry number that two patterns find is given once), and the same whichever way
+   round its entries and its packages come. The scripts are in `bench/`. Still to come in this stage: the
+   lists as packages (none is bundled yet; the licence of each is checked when it moves), PseudonyMed's change
+   to an adapter, and the bench by types.
 2. **0.2** Patterns: contact details, numbers, dates and ages.
 3. **0.3** The patient as a package: variants, text from text recognition.
 4. **0.4** Names nobody listed, as a recogniser that is switched on; titles beside names.

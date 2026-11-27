@@ -30,7 +30,7 @@ from lexident.context import registry_numbers
 from lexident.recognise import Candidate, Recogniser, recogniser, recogniser_of, tag, titles
 from lexident.types import HOSPITAL_TOWN, TYPES
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "HOSPITAL_TOWN", "TYPES", "Annotation", "Assignment", "Candidate", "Kind", "Mention",
@@ -47,15 +47,16 @@ def open_store(path: str | Path | None = None, readonly: bool = False) -> Store:
 
 def annotate(text: str, store: Store, packages: Iterable[str] | None = None,
              classes: Iterable[str] | None = None, persons: Iterable[tuple[int, int]] = (),
-             annotation: Annotation | None = None) -> Annotation:
+             annotation: Annotation | None = None, nested: bool = False) -> Annotation:
     """Tag a text and give its annotation document: a new one, or the one handed in brought
     up to date.  What a person confirmed, rejected or marked in it stays; only what lexident
     proposed before and nobody has decided is replaced.  The document holds the words that
     were found, and those are someone's data: ``annotation.positions()`` gives places and
     types without any wording, for reports and logs."""
     chosen = None if packages is None else sorted(packages)
-    found = tag(text, store, chosen, classes, persons)
+    kept = None if classes is None else sorted(set(classes))
+    found = tag(text, store, chosen, kept, persons, nested)
     name = f"lexident {__version__}"
-    settings = {"packages": chosen or [], "classes": sorted(classes or [])}
+    settings = {"packages": chosen or [], "classes": kept or [], "nested": nested}
     return (annotation or Annotation()).update(text, found, name, name,
                                                packages_of(store, chosen), settings)

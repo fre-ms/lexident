@@ -21,13 +21,20 @@ order. What is here is the recognition of PseudonyMed's step "Identifikatoren", 
   class, a user's own included, wherever it stands;
 - **every listed spelling**: where two entries of a class have the same words in another spelling ("Dipl.-Med."
   and "Dipl.-med."), each is looked for, and what is found does not depend on the order of the entries;
+- **every class and every package at once**: what stands at the same words is one mention with an assignment
+  for every class whose rule of context holds there and for every package that lists the words, so that it
+  maps to one FHIR CodeableConcept with several codings. No class and no package stands back for another:
+  each answers for itself, and where one knows a shorter wording inside the longer one of another ("Klinikum"
+  as an entry of the user's own inside the hospital "Klinikum Nord"), both are mentions and overlap. Within one
+  package and class the longest entry is the mention; `nested=True` gives the shorter ones inside it as well.
+  A program that replaces what it finds takes `Recogniser.candidates`, places that do not overlap;
 - **registry numbers** of studies (NCT, DRKS, ISRCTN, EU CT, EudraCT behind its label), found by their form;
 - a result in the core's shape: mentions with assignments, the class of an assignment being the type;
 - the annotation document of the core (`lexident.annotate`, `lexident tag FILE --annotation FILE`): what was
   found and what a person decided, in one JSON file beside the text; `annotation.positions()` gives places and
   types without any wording, for reports and logs;
-- a command line: `lexident packages list|import|export|remove`, `lexident tag FILE [--annotation FILE]`, with
-  `--json` and `--language de|en`.
+- a command line: `lexident packages list|import|export|remove`, `lexident tag FILE [--nested] [--annotation
+  FILE]`, with `--json` and `--language de|en`.
 
 What is not here yet: dates, ages, contact details and numbers behind a label (0.2), the patient as a package
 (0.3), names nobody listed (0.4).
@@ -64,12 +71,13 @@ writes nothing), nothing loaded at import, and the same result for the same inpu
 
 It needs Python 3.12 or later and lexcor, nothing else. Tests: `pytest`; checks: `ruff check .` and `mypy`.
 
-The recogniser was written in PseudonyMed. lexident finds what PseudonyMed finds and, by a rule of its
-own, more: PseudonyMed looks for the first of two spellings, lexident for both. That lexident is PseudonyMed
-with three rules changed and nothing else is checked by
+The recogniser was written in PseudonyMed. lexident finds what PseudonyMed finds and, by rules of its own,
+more: PseudonyMed looks for the first of two spellings, gives a place one class and reads all its lists as one;
+lexident looks for every spelling, gives a place every class that counts there and lets every package and
+class answer for itself. That lexident is PseudonyMed with four rules changed and nothing else is checked by
 [`bench/pseudonymed_equivalence.py`](bench/pseudonymed_equivalence.py) with PseudonyMed's own lists and by
 [`bench/pseudonymed_differential.py`](bench/pseudonymed_differential.py) with invented ones;
-[`bench/pseudonymed_rule.py`](bench/pseudonymed_rule.py) says the three rules. Where PseudonyMed stands today on
+[`bench/pseudonymed_rule.py`](bench/pseudonymed_rule.py) says the four rules. Where PseudonyMed stands today on
 letters annotated by people, the line no stage may fall below, says the
 [report](reports/Vergleichslinie%20PseudonyMed.md) (in German) with the script beside it in [bench/](bench/).
 

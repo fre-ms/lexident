@@ -82,3 +82,18 @@ def test_an_error_has_a_kind_and_both_wordings(files: Path,
     error = json.loads(capsys.readouterr().out)
     assert error["error"] == "no-package" and set(error["message"]) == {"de", "en"}
     assert "missing" in error["message"]["de"] and "missing" in error["message"]["en"]
+
+
+def test_nested_gives_the_shorter_entries_inside_a_longer_one(
+        files: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (files / "own.csv").write_text(
+        "term,code,class\nSportverein Musterdorf,C1,club\nSportverein,C2,club\n", encoding="utf-8")
+    (files / "note.txt").write_text("Im Sportverein Musterdorf aktiv.", encoding="utf-8")
+    assert run(files, "packages", "import", str(files / "own.csv"), "--url", "urn:x:own") == 0
+    capsys.readouterr()
+    assert run(files, "--json", "tag", str(files / "note.txt")) == 0
+    assert [m["exact"] for m in json.loads(capsys.readouterr().out)["mentions"]] == [
+        "Sportverein Musterdorf"]
+    assert run(files, "--json", "tag", str(files / "note.txt"), "--nested") == 0
+    assert [m["exact"] for m in json.loads(capsys.readouterr().out)["mentions"]] == [
+        "Sportverein", "Sportverein Musterdorf"]

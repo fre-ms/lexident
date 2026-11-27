@@ -5,7 +5,10 @@ says.  The cases of the rules are those of PseudonyMed's tests, with invented en
 
 from __future__ import annotations
 
+import itertools
+import random
 from pathlib import Path
+from typing import Any
 
 import lexcor
 from lexcor import Concept, Entry, Package, Store, Term
@@ -32,11 +35,12 @@ def listing(*entries: tuple[str, str]) -> Recogniser:
 
 
 def found(recogniser: Recogniser, text: str) -> list[tuple[str, str]]:
-    return [(text[c.start:c.end], c.cls) for c in recogniser.candidates(text)]
+    """The places of a text with their classes, several joined by a plus sign."""
+    return [(text[c.start:c.end], "+".join(c.classes)) for c in recogniser.candidates(text)]
 
 
-def entry(term: str, code: str, cls: str, kind: str = "synonym") -> Entry:
-    return Entry(term, URL, "3", code, term, cls, "de", kind)
+def entry(term: str, code: str, cls: str, kind: str = "synonym", system: str = URL) -> Entry:
+    return Entry(term, system, "3", code, term, cls, "de", kind)
 
 
 def at(text: str, word: str) -> tuple[int, int]:
@@ -256,9 +260,10 @@ def test_the_order_of_the_entries_does_not_matter() -> None:
     mentions = straight.tag(text, people)
     assert len(mentions) == 17 and all(m.assignments for m in mentions)
     chosen = {(m.text, m.start): [a.code for a in m.assignments] for m in mentions}
-    assert chosen["TISCHLER", text.index("TISCHLER")] == ["P1"]  # two classes: package and code
-    assert chosen["Musterwerks", text.index("Musterwerks")] == ["W3"]  # the word as it stands
-    assert chosen["Krankenhaus Musterstadt", text.index("Krankenhaus")] == ["C1"]  # not the town
+    assert chosen["TISCHLER", text.index("TISCHLER")] == ["P1", "S4"]  # a profession and a study
+    assert chosen["TISCHLER", text.rindex("TISCHLER")] == ["S4"]  # no cue for a profession here
+    assert chosen["Musterwerks", text.index("Musterwerks")] == ["W1", "W2", "W3"]  # two classes
+    assert chosen["Krankenhaus Musterstadt", text.index("Krankenhaus")] == ["C1", "T1", "T2"]
     assert chosen["Klinikum Musterstadt", text.rindex("Klinikum")] == ["H1", "H2"]
     assert (straight.count, sum(len(forms) for forms in straight.index.values())) == (18, 55)
     orders = [entries[::-1], entries[7:] + entries[:7], sorted(entries, key=lambda e: e.term),
@@ -303,26 +308,238 @@ def test_a_listed_hospital_shuts_out_the_town_it_stands_in() -> None:
         ("Klinik Musterstadt", LOCATION_HOSPITAL)]
 
 
-def test_of_two_classes_the_one_that_lists_the_word_as_it_stands_comes_first() -> None:
-    for first, second in (("Musters", "Muster"), ("Muster", "Musters")):
-        listed = listing((first, "one class"), (second, "another"))
-        assert found(listed, "Musters") == [("Musters", "one class" if first == "Musters"
-                                             else "another")]
+# -- every class at a place ------------------------------------------------------------------------
+PILOT = [entry("PILOT", "P7", PROFESSION), entry("PILOT", "S7", ID), entry("PILOT", "O7", OTHER)]
 
 
-def test_between_two_classes_the_entry_that_comes_first_by_package_and_code_decides() -> None:
-    for codes in (("A1", "A2"), ("A2", "A1")):
-        entries = [entry("Muster", codes[0], "one class"), entry("MUSTER", codes[1], "another")]
-        wins = "one class" if codes[0] == "A1" else "another"
-        for order in (entries, entries[::-1]):
-            assert found(recogniser_of(order), "Muster MUSTER") == [("Muster", wins),
-                                                                    ("MUSTER", wins)]
-    # a town that has a hospital comes after every listed entry
-    entries = [entry("Musterstadt", "A1", HOSPITAL_TOWN),
-               entry("Klinikum Musterstadt", "Z9", "my own")]
+def test_a_place_has_every_class_whose_rule_of_context_holds_there() -> None:
+    listed = recogniser_of(PILOT)
+    text = "Er arbeitet als PILOT.\nTeilnahme an der Studie PILOT."
+    assert found(listed, text) == [("PILOT", "OTHER+PROFESSION"), ("PILOT", "ID+OTHER")]
+    first, second = listed.tag(text)
+    assert [(a.code, a.cls, a.kind) for a in first.assignments] == [
+        ("O7", OTHER, Kind.AS_WRITTEN), ("P7", PROFESSION, Kind.AS_WRITTEN)]
+    assert [(a.code, a.cls, a.kind) for a in second.assignments] == [
+        ("O7", OTHER, Kind.AS_WRITTEN), ("S7", ID, Kind.AS_WRITTEN)]
+    assert listed.candidates(text)[0].classes == (OTHER, PROFESSION)
+
+
+def test_three_classes_count_at_one_place() -> None:
+    # in one line the word for study stands within forty characters of the first place too
+    text = "Er arbeitet als PILOT in der Studie PILOT."
+    first, second = recogniser_of(PILOT).tag(text)
+    assert [(a.code, a.cls) for a in first.assignments] == [
+        ("O7", OTHER), ("P7", PROFESSION), ("S7", ID)]
+    assert [(a.code, a.cls) for a in second.assignments] == [("O7", OTHER), ("S7", ID)]
+
+
+def test_a_class_whose_rule_refuses_the_place_is_absent_and_the_others_are_there() -> None:
+    listed = recogniser_of(PILOT)
+    assert found(listed, "Der PILOT hat angerufen.") == [("PILOT", OTHER)]
+    assert found(listed, "Herr PILOT ist seit Jahren tätig.") == [("PILOT", OTHER)]
+    assert found(listed, "Er ist PILOT von Beruf.") == [("PILOT", "OTHER+PROFESSION")]
+    assert found(listed, "Die Studie PILOT läuft.") == [("PILOT", "ID+OTHER")]
+    assert found(listed, "Der Pilot und der pilot.") == [("Pilot", OTHER)]  # a capital is kept
+    assert found(recogniser_of(PILOT[:2]), "Der PILOT hat angerufen.") == []
+
+
+def test_the_longest_span_is_the_place_and_a_shorter_entry_at_its_word_is_not_given() -> None:
+    listed = recogniser_of([entry("Klinikum Nord", "H1", LOCATION_HOSPITAL),
+                            entry("Klinikum", "O1", OTHER), entry("ZEBRA Nord", "S1", ID),
+                            entry("ZEBRA", "O2", OTHER)])
+    assert found(listed, "im Klinikum Nord und im Klinikum Süd") == [
+        ("Klinikum Nord", LOCATION_HOSPITAL), ("Klinikum", OTHER)]
+    # where the rule of the longer entry refuses the place, the shorter one has it
+    text = ("ZEBRA Nord ist ein Verein in unserer schönen Stadt am großen Fluss. Die Studie ZEBRA"
+            " Nord läuft.")
+    assert found(listed, text) == [("ZEBRA", OTHER), ("ZEBRA Nord", ID)]
+
+
+def test_the_first_profession_takes_the_cue_where_it_shares_its_place_too() -> None:
+    text = "Sozialanamnese:\nTischler, verheiratet mit einer Arzthelferin."
+    listed = recogniser_of([entry("Tischler", "P1", PROFESSION), entry("Tischler", "O1", OTHER),
+                            entry("Arzthelferin", "P2", PROFESSION)])
+    assert found(listed, text) == [("Tischler", "OTHER+PROFESSION")]
+    # a place without a profession leaves the cue to the next one
+    listed = recogniser_of([entry("Tischler", "O1", OTHER),
+                            entry("Arzthelferin", "P2", PROFESSION)])
+    assert found(listed, text) == [("Tischler", OTHER), ("Arzthelferin", PROFESSION)]
+
+
+def test_two_packages_that_list_the_same_hospital_give_both_codes() -> None:
+    listed = recogniser_of([
+        entry("Musterklinik Nord GmbH", "H1", LOCATION_HOSPITAL, system="urn:x:directory"),
+        entry("Musterklinik Nord", "K7", LOCATION_HOSPITAL, system="urn:x:own-list")])
+    mention, = listed.tag("Verlegt aus der Musterklinik Nord.")
+    assert [(a.system, a.code, a.cls, a.kind, a.term) for a in mention.assignments] == [
+        ("urn:x:directory", "H1", LOCATION_HOSPITAL, Kind.AS_WRITTEN, "Musterklinik Nord GmbH"),
+        ("urn:x:own-list", "K7", LOCATION_HOSPITAL, Kind.AS_WRITTEN, "Musterklinik Nord")]
+
+
+def test_every_package_answers_for_itself_with_its_own_kind_of_match() -> None:
+    one, other = "urn:x:one", "urn:x:other"
+    listed = recogniser_of([
+        entry("Muster", "M1", OTHER, system=one), entry("Musters", "M2", OTHER, system=one),
+        entry("Muster", "E1", "employer", system=one), entry("Muster", "N1", OTHER, system=other)])
+    mention, = listed.tag("des Musters")
+    assert [(a.system, a.code, a.cls, a.kind) for a in mention.assignments] == [
+        (one, "E1", "employer", Kind.INFLECTED),  # another class of the package: its own kind
+        (one, "M2", OTHER, Kind.AS_WRITTEN),  # within package and class the better kind only
+        (other, "N1", OTHER, Kind.INFLECTED)]  # another package: its own kind
+
+
+def test_a_town_gives_a_hospital_beside_an_entry_of_another_class() -> None:
+    entries = [entry("Musterstadt", "T1", HOSPITAL_TOWN),
+               entry("Klinikum Musterstadt", "C1", "my own")]
     for order in (entries, entries[::-1]):
-        assert found(recogniser_of(order), "Klinikum Musterstadt") == [
-            ("Klinikum Musterstadt", "my own")]
+        mention, = recogniser_of(order).tag("im Klinikum Musterstadt")
+        assert [(a.code, a.cls) for a in mention.assignments] == [
+            ("C1", "my own"), ("T1", LOCATION_HOSPITAL)]
+
+
+def test_neither_the_order_of_the_entries_nor_the_names_of_the_packages_change_anything() -> None:
+    text = ("Dr. med. Erika Beispiel arbeitet als PILOT (Studie PILOT), früher bei den Piloten."
+            " Verlegt aus der Musterklinik Nord ins Klinikum Musterstadt.")
+    people = [at(text, "Erika Beispiel")]
+
+    def result(names: tuple[str, ...], seed: int) -> list[tuple[int, str, list[Any]]]:
+        a, b, c = names
+        entries = [
+            entry("PILOT", "P7", PROFESSION, system=a), entry("PILOT", "S7", ID, system=b),
+            entry("PILOT", "O7", OTHER, system=c), entry("Piloten", "O8", OTHER, system=a),
+            entry("Musterklinik Nord GmbH", "H1", LOCATION_HOSPITAL, system=a),
+            entry("Musterklinik Nord", "K7", LOCATION_HOSPITAL, system=c),
+            entry("Musterstadt", "T1", HOSPITAL_TOWN, system=b),
+            entry("Klinikum Musterstadt", "C1", OTHER, system=c),
+            entry("Musterklinik", "O9", OTHER, system=b), entry("Nord", "O10", OTHER, system=b),
+            entry("Dr. med.", "A1", NAME_TITLE, system=a),
+            entry("Dr. med.", "A9", NAME_TITLE, system=b)]
+        random.Random(seed).shuffle(entries)
+        return [(m.start, m.text, sorted((a.cls, a.code, a.kind, a.term) for a in m.assignments))
+                for m in recogniser_of(entries).tag(text, people, nested=bool(seed % 2))]
+
+    first = result(("urn:x:a", "urn:x:b", "urn:x:c"), 0)
+    assert [(wording, [(cls, code) for cls, code, _kind, _term in concepts])
+            for _start, wording, concepts in first] == [
+        ("Dr. med.", [(NAME_TITLE, "A1"), (NAME_TITLE, "A9")]),
+        ("PILOT", [(ID, "S7"), (OTHER, "O7"), (PROFESSION, "P7")]),
+        ("PILOT", [(ID, "S7"), (OTHER, "O7")]),
+        ("Piloten", [(OTHER, "O7"), (OTHER, "O8")]),
+        ("Musterklinik", [(OTHER, "O9")]),
+        ("Musterklinik Nord", [(LOCATION_HOSPITAL, "H1"), (LOCATION_HOSPITAL, "K7")]),
+        ("Nord", [(OTHER, "O10")]),
+        ("Klinikum Musterstadt", [(LOCATION_HOSPITAL, "T1"), (OTHER, "C1")])]
+    for names in itertools.permutations(("urn:x:a", "urn:x:b", "urn:x:c", "https://z.example/q")):
+        for seed in range(4):
+            assert result(names[:3], seed) == result(("urn:x:a", "urn:x:b", "urn:x:c"), seed % 2), (
+                names, seed)
+
+
+def test_a_registry_number_at_a_listed_place_is_one_more_assignment_of_it() -> None:
+    listed = recogniser_of([entry("NCT01234567", "O1", OTHER)])
+    mention, = listed.tag("unter NCT01234567 geführt")
+    assert [(a.system, a.code, a.cls) for a in mention.assignments] == [
+        ("", "registry-number", ID), (URL, "O1", OTHER)]
+    assert [m.text for m in listed.tag("NCT01234567, NCT76543210")] == [
+        "NCT01234567", "NCT76543210"]
+
+
+# -- every package and class answers for itself ----------------------------------------------------
+def named(mentions: list[lexident.Mention]) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The mentions as their wording and the class and code of each assignment."""
+    return [(m.text, [(a.cls, a.code) for a in m.assignments]) for m in mentions]
+
+
+def test_entries_of_two_classes_overlap_each_where_its_own_rule_holds() -> None:
+    listed = recogniser_of([entry("Zentrum ZEBRA", "H1", LOCATION_HOSPITAL),
+                            entry("Zentrum", "O1", OTHER), entry("ZEBRA", "S1", ID)])
+    # the hospital, the other entry inside it, and the study only beside a word for study
+    assert named(listed.tag("Verlegt ins Zentrum ZEBRA.")) == [
+        ("Zentrum", [(OTHER, "O1")]), ("Zentrum ZEBRA", [(LOCATION_HOSPITAL, "H1")])]
+    text = "Die Studie am Zentrum ZEBRA läuft."
+    mentions = listed.tag(text)
+    assert named(mentions) == [
+        ("Zentrum", [(OTHER, "O1")]), ("Zentrum ZEBRA", [(LOCATION_HOSPITAL, "H1")]),
+        ("ZEBRA", [(ID, "S1")])]
+    assert [(m.start, m.end) for m in mentions] == [(14, 21), (14, 27), (22, 27)]
+    # without overlaps, for a program that replaces what it finds: the longest span only
+    assert found(listed, text) == [("Zentrum ZEBRA", LOCATION_HOSPITAL)]
+
+
+def test_entries_of_two_packages_overlap() -> None:
+    one, other = "urn:x:directory", "urn:x:own-list"
+    listed = recogniser_of([
+        entry("Klinikum Nord", "H1", LOCATION_HOSPITAL, system=one),
+        entry("Klinikum Nord Musterstadt", "K1", LOCATION_HOSPITAL, system=other),
+        entry("Sportverein Musterdorf", "A1", OTHER, system=one),
+        entry("Sportverein", "B1", OTHER, system=other),
+        entry("Musterdorf", "B2", OTHER, system=other)])
+    mentions = listed.tag("Vom Klinikum Nord Musterstadt in den Sportverein Musterdorf.")
+    assert [(m.text, [(a.system, a.code) for a in m.assignments]) for m in mentions] == [
+        ("Klinikum Nord", [(one, "H1")]), ("Klinikum Nord Musterstadt", [(other, "K1")]),
+        ("Sportverein", [(other, "B1")]), ("Sportverein Musterdorf", [(one, "A1")]),
+        ("Musterdorf", [(other, "B2")])]
+
+
+def test_within_one_package_and_class_the_longest_wins_unless_nested_is_asked_for() -> None:
+    listed = recogniser_of([
+        entry("Sportverein Musterdorf", "C1", OTHER), entry("Sportverein", "C2", OTHER),
+        entry("Musterdorf", "C3", OTHER), entry("Musterdorf Nord", "C4", OTHER)])
+    text = "Im Sportverein Musterdorf Nord und im Sportverein."
+    assert named(listed.tag(text)) == [
+        ("Sportverein Musterdorf", [(OTHER, "C1")]), ("Sportverein", [(OTHER, "C2")])]
+    # the shorter entries inside the longer one, not the one that reaches out of it
+    assert named(listed.tag(text, nested=True)) == [
+        ("Sportverein", [(OTHER, "C2")]), ("Sportverein Musterdorf", [(OTHER, "C1")]),
+        ("Musterdorf", [(OTHER, "C3")]), ("Sportverein", [(OTHER, "C2")])]
+
+
+def test_the_first_profession_after_a_cue_takes_it_within_its_package() -> None:
+    text = "Sozialanamnese:\nTischler, verheiratet mit einer Arzthelferin."
+    one = recogniser_of([entry("Tischler", "P1", PROFESSION),
+                         entry("Arzthelferin", "P2", PROFESSION)])
+    assert named(one.tag(text)) == [("Tischler", [(PROFESSION, "P1")])]
+    # another package knows nothing of the first profession: its own first one takes the cue
+    two = recogniser_of([entry("Tischler", "P1", PROFESSION, system="urn:x:one"),
+                         entry("Arzthelferin", "P2", PROFESSION, system="urn:x:other")])
+    assert named(two.tag(text)) == [
+        ("Tischler", [(PROFESSION, "P1")]), ("Arzthelferin", [(PROFESSION, "P2")])]
+    # a shorter profession inside a longer one is part of a place that counts: no cue of its own
+    inside = recogniser_of([entry("Tischler und Zimmerer", "P3", PROFESSION),
+                            entry("Zimmerer", "P4", PROFESSION), entry("Maurer", "P5", PROFESSION)])
+    text = "Er arbeitet als Tischler und Zimmerer, der Maurer hat angerufen."
+    assert named(inside.tag(text)) == [("Tischler und Zimmerer", [(PROFESSION, "P3")])]
+    assert named(inside.tag(text, nested=True)) == [
+        ("Tischler und Zimmerer", [(PROFESSION, "P3")]), ("Zimmerer", [(PROFESSION, "P4")])]
+
+
+def test_a_registry_number_is_found_inside_a_listed_entry_too() -> None:
+    listed = recogniser_of([entry("Studie NCT01234567", "O1", OTHER)])
+    assert named(listed.tag("Die Studie NCT01234567 läuft.")) == [
+        ("Studie NCT01234567", [(OTHER, "O1")]), ("NCT01234567", [(ID, "registry-number")])]
+    assert found(listed, "Die Studie NCT01234567 läuft.") == [("Studie NCT01234567", OTHER)]
+
+
+def test_the_titles_of_every_package_stand_in_one_chain() -> None:
+    one, other = "urn:x:one", "urn:x:other"
+    listed = recogniser_of([entry("Dr. med.", "A1", NAME_TITLE, system=one),
+                            entry("Prof.", "A2", NAME_TITLE, system=one),
+                            entry("Dr.", "B1", NAME_TITLE, system=other),
+                            entry("Prof.", "B2", NAME_TITLE, system=other)])
+    text = "Prof. Dr. med. Erika Beispiel und Prof. Dr. Hans Meier"
+    people = [at(text, "Erika Beispiel"), at(text, "Hans Meier")]
+    assert [(m.text, [(a.system, a.code) for a in m.assignments])
+            for m in listed.tag(text, people)] == [
+        # "Dr." of the other package stands at no person and at no title here
+        ("Prof. Dr. med.", [(one, "A1"), (one, "A2"), (other, "B2")]),
+        ("Prof. Dr.", [(one, "A2"), (other, "B1"), (other, "B2")])]
+    # a title of one package reaches the person through a title only another package lists
+    own = recogniser_of([entry("Dr. med.", "A1", NAME_TITLE, system=one),
+                         entry("PD", "B3", NAME_TITLE, system=other)])
+    text = "PD Dr. med. Erika Beispiel"
+    assert [(m.text, [a.code for a in m.assignments])
+            for m in own.tag(text, [at(text, "Erika Beispiel")])] == [
+        ("PD Dr. med.", ["A1", "B3"])]
 
 
 def test_a_registry_number_is_assigned_no_concept() -> None:
@@ -459,7 +676,7 @@ def test_packages_are_recognised_without_any_store() -> None:
 
 
 def test_the_library_says_its_version_and_its_types() -> None:
-    assert lexident.__version__ == "0.2.0"
+    assert lexident.__version__ == "0.2.1"
     assert len(lexident.TYPES) == len(set(lexident.TYPES)) == 25
     assert {LOCATION_HOSPITAL, PROFESSION, ID, NAME_TITLE, OTHER} <= set(lexident.TYPES)
     assert lexident.HOSPITAL_TOWN not in lexident.TYPES
@@ -474,6 +691,9 @@ def test_the_annotation_document_keeps_a_persons_decisions(tmp_path: Path) -> No
         store.add_package(invented)
         document = lexident.annotate(text, store)
         assert document.made_with == f"lexident {lexident.__version__}"
+        assert document.settings == {"packages": [], "classes": [], "nested": False}
+        assert lexident.annotate(text, store, classes=[ID, PROFESSION], nested=True).settings == {
+            "packages": [], "classes": [ID, PROFESSION], "nested": True}
         assert [p["url"] for p in document.packages] == ["https://example.org/CodeSystem/invented"]
         assert [(n.exact, a.cls) for n, a in document.assignments(None)] == [
             ("Tischler", PROFESSION), ("Musterklinik Nord", LOCATION_HOSPITAL),
