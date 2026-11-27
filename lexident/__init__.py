@@ -30,7 +30,7 @@ from lexident.context import registry_numbers
 from lexident.recognise import Candidate, Recogniser, recogniser, recogniser_of, tag, titles
 from lexident.types import HOSPITAL_TOWN, TYPES
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 __all__ = [
     "HOSPITAL_TOWN", "TYPES", "Annotation", "Assignment", "Candidate", "Kind", "Mention",

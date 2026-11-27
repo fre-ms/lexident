@@ -676,7 +676,9 @@ def test_packages_are_recognised_without_any_store() -> None:
 
 
 def test_the_library_says_its_version_and_its_types() -> None:
-    assert lexident.__version__ == "0.2.1"
+    from importlib.metadata import version
+
+    assert lexident.__version__ == version("lexident")  # the code and the package agree
     assert len(lexident.TYPES) == len(set(lexident.TYPES)) == 25
     assert {LOCATION_HOSPITAL, PROFESSION, ID, NAME_TITLE, OTHER} <= set(lexident.TYPES)
     assert lexident.HOSPITAL_TOWN not in lexident.TYPES

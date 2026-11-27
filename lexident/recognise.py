@@ -405,7 +405,9 @@ def _assignments(found: Sequence[Hit]) -> tuple[Assignment, ...]:
                                                            hit[1].term)):
         if _RANK[kind] == best[entry.system, cls]:
             chosen.setdefault((entry.system, entry.code, cls), Assignment(
-                entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term))
+                entry.system, entry.version, entry.code, entry.display, cls, kind, entry.term,
+                package=entry.package, package_version=entry.package_version,
+                terminal=entry.terminal))
     return tuple(chosen.values())
 
 

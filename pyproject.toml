@@ -3,7 +3,7 @@
 
 [project]
 name = "lexident"
-version = "0.2.1"
+version = "0.2.2"
 description = "Finds identifying information in German text and types it: lists with their rules of context, on the core lexcor."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,7 +19,7 @@ classifiers = [
   "Topic :: Text Processing :: Linguistic",
 ]
 # the core, and through it nothing but Python's standard library
-dependencies = ["lexcor>=0.2.1"]
+dependencies = ["lexcor>=0.2.5"]
 
 [project.scripts]
 lexident = "lexident.cli:main"
@@ -39,7 +39,7 @@ build-backend = "hatchling.build"
 packages = ["lexident"]
 
 [tool.uv.sources]
-lexcor = { git = "https://github.com/fre-ms/lexcor", tag = "v0.2.1" }
+lexcor = { git = "https://github.com/fre-ms/lexcor", tag = "v0.2.5" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

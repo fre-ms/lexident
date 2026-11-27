@@ -97,3 +97,33 @@ def test_nested_gives_the_shorter_entries_inside_a_longer_one(
     assert run(files, "--json", "tag", str(files / "note.txt"), "--nested") == 0
     assert [m["exact"] for m in json.loads(capsys.readouterr().out)["mentions"]] == [
         "Sportverein", "Sportverein Musterdorf"]
+
+
+def test_every_run_chooses_its_lists_and_can_be_repeated_as_recorded(
+        files: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from lexcor import load_annotation, open_store
+
+    (files / "own.csv").write_text("term,code,class\nSchreiner,P2,PROFESSION\n", encoding="utf-8")
+    (files / "letter.txt").write_text("Er arbeitet als Tischler, früher als Schreiner.",
+                                      encoding="utf-8")
+    assert run(files, "packages", "import", str(files / "list.csv"), "--url", "urn:x:list") == 0
+    assert run(files, "packages", "import", str(files / "own.csv"), "--url", "urn:x:own") == 0
+    capsys.readouterr()
+    assert run(files, "--json", "tag", str(files / "letter.txt"), "--without", "urn:x:own") == 0
+    assert [m["exact"] for m in json.loads(capsys.readouterr().out)["mentions"]] == ["Tischler"]
+    document = files / "letter.json"
+    assert run(files, "tag", str(files / "letter.txt"), "--without", "urn:x:own",
+               "--annotation", str(document)) == 0
+    recorded = load_annotation(document)
+    assert [p["url"] for p in recorded.packages] == ["urn:x:list"]
+    assert recorded.settings["packages"] == ["urn:x:list"]
+    assert run(files, "tag", str(files / "letter.txt"), "--annotation", str(document),
+               "--repeat") == 0
+    with open_store(files / "store.sqlite") as store:
+        store.hide("urn:x:list", "P1", "Tischler")
+    capsys.readouterr()
+    assert run(files, "--json", "tag", str(files / "letter.txt"), "--annotation", str(document),
+               "--repeat") == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert refused["error"] == "not-repeatable"
+    assert "urn:x:list hat andere eigene Änderungen" in refused["message"]["de"]
