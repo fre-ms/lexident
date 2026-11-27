@@ -90,12 +90,12 @@ wheels = [
 
 [[package]]
 name = "lexcor"
-version = "0.2.6"
-source = { git = "https://github.com/fre-ms/lexcor?tag=v0.2.6#8ee21e356c1f49e43db96f1a82c811e8f7e256a5" }
+version = "0.2.7"
+source = { git = "https://github.com/fre-ms/lexcor?tag=v0.2.7#6f7a232b71f0a640f62805882889c12c41f07b7c" }
 
 [[package]]
 name = "lexident"
-version = "0.2.3"
+version = "0.2.4"
 source = { editable = "." }
 dependencies = [
     { name = "lexcor" },
@@ -109,7 +109,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "lexcor", git = "https://github.com/fre-ms/lexcor?tag=v0.2.6" }]
+requires-dist = [{ name = "lexcor", git = "https://github.com/fre-ms/lexcor?tag=v0.2.7" }]
 
 [package.metadata.requires-dev]
 dev = [
