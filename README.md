@@ -37,7 +37,8 @@ order. What is here is the recognition of PseudonyMed's step "Identifikatoren", 
   FILE]`, with `--json` and `--language de|en`. Every run chooses its lists (`--package`, `--without`), the
   annotation document records exactly what it applied (each list with its version and the fingerprints of its
   content and of the user's changes to it), and `--repeat` runs again as recorded or says which list is no
-  longer the same.
+  longer the same. `lexident packages window` shows the lists with a box to tick for the runs that follow
+  (PySide6, the extra `lexcor[window]`).
 
 What is not here yet: dates, ages, contact details and numbers behind a label (0.2), the patient as a package
 (0.3), names nobody listed (0.4).
